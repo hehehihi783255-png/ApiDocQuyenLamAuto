@@ -1,0 +1,14 @@
+
+{
+  "observations": [],
+  "predictions": [],
+  "state": {
+    "skipStreak": 0
+  },
+  "algorithmVersion": 4,
+  "lastSourceSession": null,
+  "lastTargetSession": null,
+  "lastSyncAt": null,
+  "lastSyncWarning": null,
+  "updatedAt": null
+}
