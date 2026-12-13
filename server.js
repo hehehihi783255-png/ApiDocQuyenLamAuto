@@ -18,7 +18,7 @@ const PROXY_URLS = [
 ];
 const ADMIN = '@DENIUS09';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
-const ALGORITHM_VERSION = 9;
+const ALGORITHM_VERSION = 10;
 const MAX_SESSIONS = 200;
 
 let dirty = false;
@@ -286,6 +286,9 @@ function emptyStore() {
     sessions: [],
     typeStat: null,
     rawHistory: [],
+    // Chế độ tự đảo: inverted=true (mặc định) = bẻ ngược thuật toán gốc; false = cùng chiều thuật toán gốc.
+    // Mỗi lần công bố SAI 1 tay thì đảo trạng thái, giữ đến khi sai tiếp.
+    flip: { inverted: true },
     algorithmVersion: ALGORITHM_VERSION,
     lastSourceSession: null,
     lastTargetSession: null,
@@ -358,6 +361,11 @@ function normalizeStore(value) {
     predictions,
     sessions: Array.isArray(incoming.sessions) ? incoming.sessions : [],
     rawHistory: Array.isArray(incoming.rawHistory) ? incoming.rawHistory : [],
+    flip: {
+      inverted: incoming.flip && typeof incoming.flip.inverted === 'boolean'
+        ? incoming.flip.inverted
+        : true
+    },
     typeStat: incoming.typeStat && typeof incoming.typeStat === 'object'
       ? incoming.typeStat
       : null,
@@ -620,8 +628,9 @@ function addObservation(target) {
   }
 
   const rawPick = toPick(rec.pred);
-  // LUẬT DUY NHẤT: bẻ ngược kết quả dự đoán của thuật toán.
-  const prediction = rawPick === 'T' ? 'X' : 'T';
+  // Chế độ mặc định bẻ ngược thuật toán gốc; sau mỗi tay công bố SAI thì đảo chiều, giữ đến khi sai tiếp.
+  const inverted = Boolean(store.flip.inverted);
+  const prediction = inverted ? (rawPick === 'T' ? 'X' : 'T') : rawPick;
   const createdAt = new Date().toISOString();
 
   store.observations.push({
@@ -630,7 +639,7 @@ function addObservation(target) {
     skipped: false,
     prediction,
     rawPrediction: rawPick,
-    inverted: true,
+    inverted,
     confidence: rec.confidence,
     pattern: rec.pattern,
     deepReason: rec.deepReason,
@@ -685,6 +694,16 @@ function settleOutcome(outcome) {
     record.dice = outcome.dice;
     record.total = outcome.total;
     record.settledAt = observation.settledAt;
+  }
+
+  // Công bố SAI 1 tay thì đảo chế độ, áp dụng từ phiên kế tiếp (phiên kế tiếp được tạo sau bước chốt này).
+  if (
+    observation.algo === ALGORITHM_VERSION &&
+    !observation.skipped &&
+    (observation.prediction === 'T' || observation.prediction === 'X') &&
+    observation.prediction !== outcome.result
+  ) {
+    store.flip.inverted = !store.flip.inverted;
   }
 
   return true;
@@ -877,14 +896,14 @@ async function migrateAlgorithm() {
   store.observations = store.observations.filter(item => item.status !== 'pending');
   store.predictions = store.predictions.filter(item => item.status !== 'pending');
   store.lastSourceSession = null;
-  store.rawHistory = [];
+  store.flip = { inverted: true };
   store.algorithmVersion = ALGORITHM_VERSION;
 
   trimHistory();
   await persistStore();
 
   console.log(
-    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: TXMD5 VE CHAI AI v2, chỉ giữ luật bẻ ngược dự đoán.`
+    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: TXMD5 VE CHAI AI v2, dự đoán bình thường, mỗi lần sai thì đảo chế độ.`
   );
 }
 
@@ -953,7 +972,8 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 200, {
       success: true,
-      thuat_toan: 'TXMD5 VE CHAI AI v2 (bẻ ngược)',
+      thuat_toan: 'TXMD5 VE CHAI AI v2 (sai thì đảo)',
+      che_do_hien_tai: store.flip.inverted ? 'Bẻ ngược thuật toán gốc' : 'Đã đảo (cùng chiều thuật toán gốc)',
       tong_da_chot: graded.length,
       dung: wins,
       sai: losses,
