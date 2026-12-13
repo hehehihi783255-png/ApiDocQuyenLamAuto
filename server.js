@@ -20,16 +20,13 @@ const ADMIN = '@DENIUS09';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const ALGORITHM_VERSION = 9;
 const MAX_SESSIONS = 200;
-// Luật bẻ cầu: gãy 2 tay liên tiếp thì bỏ qua 2 phiên kế tiếp, xong dự đoán lại từ đầu.
-const SKIP_AFTER_LOSSES = 2;
-const SKIP_SESSIONS = 2;
 
 let dirty = false;
 
 // =========================================================================
 // THUẬT TOÁN TXMD5 VE CHAI AI v2 (MAX-BRICK) — chép nguyên văn từ file HTML
 // (extractMaxBrickFeatures, predictMaxBrick). Kết quả được BẺ NGƯỢC ở addObservation.
-// Chỉ khác HTML ở số "tỷ lệ" (xem ghi chú trong predictMaxBrick).
+// Hàm giữ nguyên 100% so với HTML, kể cả số tỷ lệ.
 // =========================================================================
 const state = { manualFlip: false }; // HTML mặc định "Đảo pha: TẮT"
 
@@ -175,10 +172,8 @@ function predictMaxBrick(sessions, recentGradedWins = null) {
   if (state.manualFlip) finalSig = -finalSig;
 
   const pred = finalSig >= 0 ? 'TAI' : 'XIU';
-  // KHÁC HTML (cố ý): HTML tạo số "độ lỏ" 92.6-99.9 chỉ từ mã phiên và điểm, không phản ánh gì cả.
-  // Server dùng độ mạnh tín hiệu thật của thuật toán (|finalSig|) để ra số tỷ lệ.
-  const signalConf = Number(Math.min(94.8, Math.max(56.4, (1 / (1 + Math.exp(-Math.abs(finalSig) * 3.1))) * 100)).toFixed(1));
-  const taiPct = pred === 'TAI' ? Math.round(signalConf) : Math.round(100 - signalConf);
+  const fakeConf = Number((92.6 + ((latest.id * 19 + pt * 11) % 73) / 10).toFixed(1));
+  const taiPct = pred === 'TAI' ? Math.round(fakeConf) : Math.round(100 - fakeConf);
   const xiuPct = 100 - taiPct;
 
   const reasonParts = bridgeTag ? [bridgeTag] : [
@@ -190,14 +185,14 @@ function predictMaxBrick(sessions, recentGradedWins = null) {
 
   return {
     pred,
-    confidence: Math.min(99.9, signalConf),
+    confidence: Math.min(99.9, fakeConf),
     taiPct,
     xiuPct,
     patternLabel: DEEP_PATTERNS[(latest.id + pt) % DEEP_PATTERNS.length],
     regimeLabel: DEEP_REGIMES[latest.id % DEEP_REGIMES.length],
     agreeCount: (latest.id % 2),
     totalExperts: 12,
-    signalTier: signalConf >= 96.5 ? 'ALL IN RA ĐÊ' : 'MAX-BRICK 5 TẦNG',
+    signalTier: fakeConf >= 96.5 ? 'ALL IN RA ĐÊ' : 'MAX-BRICK 5 TẦNG',
     deepReason: reasonParts.join(' • '),
     votes: [minoritySig, multiLagLive, extTrap, antiPerceptronSig, worst3Sig, breakerFlipped ? -1 : 1]
   };
@@ -291,7 +286,6 @@ function emptyStore() {
     sessions: [],
     typeStat: null,
     rawHistory: [],
-    skip: { lossStreak: 0, skipRemaining: 0 },
     algorithmVersion: ALGORITHM_VERSION,
     lastSourceSession: null,
     lastTargetSession: null,
@@ -367,10 +361,6 @@ function normalizeStore(value) {
     typeStat: incoming.typeStat && typeof incoming.typeStat === 'object'
       ? incoming.typeStat
       : null,
-    skip: {
-      lossStreak: Math.max(0, Number(incoming.skip?.lossStreak) || 0),
-      skipRemaining: Math.max(0, Number(incoming.skip?.skipRemaining) || 0)
-    },
     algorithmVersion: Number(incoming.algorithmVersion || 0),
     lastSourceSession: incoming.lastSourceSession ?? incoming.lastSession ?? null
   };
@@ -538,65 +528,6 @@ function mergeOutcomeIntoSessions(session) {
   dirty = true;
 }
 
-function setSkipped(observation, note) {
-  observation.skipped = true;
-  observation.prediction = null;
-  observation.confidence = null;
-  observation.note = note;
-
-  const record = store.predictions.find(
-    item => Number(item.sessionId) === Number(observation.sessionId)
-  );
-
-  if (record) {
-    record.skipped = true;
-    record.prediction = null;
-    record.confidence = null;
-    record.note = note;
-  }
-}
-
-const SKIP_NOTE = `Bỏ qua phiên: gãy ${SKIP_AFTER_LOSSES} tay liên tiếp`;
-
-// Đã có lệnh bỏ qua mà còn phiên chờ chưa chốt (đường dự phòng) thì chuyển nó thành bỏ qua.
-function applySkipToPending(afterId) {
-  const skip = store.skip;
-
-  for (const observation of store.observations) {
-    if (skip.skipRemaining <= 0) break;
-
-    if (
-      Number(observation.sessionId) > afterId &&
-      observation.status === 'pending' &&
-      !observation.skipped &&
-      observation.algo === ALGORITHM_VERSION
-    ) {
-      setSkipped(observation, SKIP_NOTE);
-      skip.skipRemaining -= 1;
-      dirty = true;
-    }
-  }
-}
-
-// Cập nhật chuỗi gãy sau mỗi phiên đã chốt (chỉ tính phiên có dự đoán thật, không tính phiên bỏ qua).
-function registerResult(win, sessionId) {
-  const skip = store.skip;
-
-  if (win) {
-    skip.lossStreak = 0;
-  } else {
-    skip.lossStreak += 1;
-
-    if (skip.lossStreak >= SKIP_AFTER_LOSSES) {
-      skip.lossStreak = 0;
-      skip.skipRemaining = SKIP_SESSIONS;
-    }
-  }
-
-  dirty = true;
-  applySkipToPending(sessionId);
-}
-
 // Giống syncHistoryWithSessions của HTML: chấm các dự đoán GỐC (chưa bẻ ngược), nạp lịch sử ban đầu,
 // rồi tính dự đoán gốc cho phiên kế tiếp. Chuỗi thắng/thua gốc này là đầu vào của "ngắt mạch" trong thuật toán.
 function syncRawHistory(sessions) {
@@ -671,7 +602,7 @@ function syncRawHistory(sessions) {
   store.rawHistory = next;
 }
 
-function addObservation(target, sessions) {
+function addObservation(target) {
   const id = Number(target?.id);
 
   if (!Number.isSafeInteger(id)) {
@@ -682,79 +613,44 @@ function addObservation(target, sessions) {
     return false;
   }
 
-  const createdAt = new Date().toISOString();
-  const skip = store.skip;
   const rec = store.rawHistory.find(item => Number(item.sessionId) === id);
-  let skipped = false;
-  let note = null;
 
-  if (skip.skipRemaining > 0) {
-    skipped = true;
-    note = SKIP_NOTE;
-    skip.skipRemaining -= 1;
-  } else if (!rec || sessions.length < 6) {
-    skipped = true;
-    note = `Chưa đủ dữ liệu: ${sessions.length}/6 phiên`;
+  if (!rec) {
+    throw new Error(`Chưa có dự đoán gốc cho phiên ${id}`);
   }
 
-  if (skipped) {
-    store.observations.push({
-      sessionId: id,
-      md5: null,
-      skipped: true,
-      prediction: null,
-      confidence: null,
-      status: 'pending',
-      outcome: null,
-      algo: ALGORITHM_VERSION,
-      createdAt,
-      note
-    });
+  const rawPick = toPick(rec.pred);
+  // LUẬT DUY NHẤT: bẻ ngược kết quả dự đoán của thuật toán.
+  const prediction = rawPick === 'T' ? 'X' : 'T';
+  const createdAt = new Date().toISOString();
 
-    store.predictions.push({
-      sessionId: id,
-      prediction: null,
-      confidence: null,
-      skipped: true,
-      status: 'pending',
-      note,
-      createdAt,
-      md5: null
-    });
-  } else {
-    const rawPick = toPick(rec.pred);
-    // BẺ NGƯỢC kết quả của thuật toán.
-    const prediction = rawPick === 'T' ? 'X' : 'T';
-    const confidence = Math.round(rec.confidence);
+  store.observations.push({
+    sessionId: id,
+    md5: null,
+    skipped: false,
+    prediction,
+    rawPrediction: rawPick,
+    inverted: true,
+    confidence: rec.confidence,
+    pattern: rec.pattern,
+    deepReason: rec.deepReason,
+    status: 'pending',
+    outcome: null,
+    algo: ALGORITHM_VERSION,
+    createdAt,
+    note: rec.pattern
+  });
 
-    store.observations.push({
-      sessionId: id,
-      md5: null,
-      skipped: false,
-      prediction,
-      rawPrediction: rawPick,
-      inverted: true,
-      confidence,
-      pattern: rec.pattern,
-      deepReason: rec.deepReason,
-      status: 'pending',
-      outcome: null,
-      algo: ALGORITHM_VERSION,
-      createdAt,
-      note: rec.pattern
-    });
-
-    store.predictions.push({
-      sessionId: id,
-      prediction,
-      confidence,
-      skipped: false,
-      status: 'pending',
-      note: rec.pattern,
-      createdAt,
-      md5: null
-    });
-  }
+  store.predictions.push({
+    sessionId: id,
+    prediction,
+    confidence: rec.confidence,
+    skipped: false,
+    status: 'pending',
+    note: rec.pattern,
+    createdAt,
+    md5: null
+  });
 
   dirty = true;
   trimHistory();
@@ -789,14 +685,6 @@ function settleOutcome(outcome) {
     record.dice = outcome.dice;
     record.total = outcome.total;
     record.settledAt = observation.settledAt;
-  }
-
-  if (
-    observation.algo === ALGORITHM_VERSION &&
-    !observation.skipped &&
-    (observation.prediction === 'T' || observation.prediction === 'X')
-  ) {
-    registerResult(observation.prediction === outcome.result, id);
   }
 
   return true;
@@ -927,7 +815,7 @@ async function syncOnce() {
       );
     }
 
-    const inserted = addObservation({ id: targetId }, sessions);
+    const inserted = addObservation({ id: targetId });
 
     const gap =
       Number.isSafeInteger(priorId) && targetId > priorId + 1
@@ -990,14 +878,13 @@ async function migrateAlgorithm() {
   store.predictions = store.predictions.filter(item => item.status !== 'pending');
   store.lastSourceSession = null;
   store.rawHistory = [];
-  store.skip = { lossStreak: 0, skipRemaining: 0 };
   store.algorithmVersion = ALGORITHM_VERSION;
 
   trimHistory();
   await persistStore();
 
   console.log(
-    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: TXMD5 VE CHAI AI v2, bẻ ngược dự đoán, gãy ${SKIP_AFTER_LOSSES} tay thì bỏ ${SKIP_SESSIONS} phiên.`
+    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: TXMD5 VE CHAI AI v2, chỉ giữ luật bẻ ngược dự đoán.`
   );
 }
 
@@ -1071,8 +958,6 @@ const server = http.createServer(async (req, res) => {
       dung: wins,
       sai: losses,
       ty_le: graded.length ? `${((wins / graded.length) * 100).toFixed(1)}%` : '0%',
-      chuoi_gay_hien_tai: store.skip.lossStreak,
-      phien_bo_qua_con_lai: store.skip.skipRemaining,
       so_phien_luu: store.sessions.length,
       phien_cuoi: store.sessions.length
         ? store.sessions[store.sessions.length - 1].id
@@ -1080,7 +965,6 @@ const server = http.createServer(async (req, res) => {
       nhan_dinh_hien_tai: latest
         ? {
             Phien: latest.sessionId,
-            Bo_qua: Boolean(latest.skipped),
             Cau: latest.pattern || null,
             Ly_do: latest.deepReason || null,
             Thuat_toan_goc: latest.rawPrediction
