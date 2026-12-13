@@ -9,7 +9,7 @@ const PORT = Number(process.env.PORT || 3000);
 const SOURCE_API = process.env.SOURCE_API || 'https://get-md5-lc79.onrender.com/';
 const POLL_INTERVAL_MS = Math.max(2000, Number(process.env.POLL_INTERVAL_MS || 2000));
 const MAX_HISTORY = Math.max(100, Number(process.env.MAX_HISTORY || 5000));
-// Cùng API lịch sử mà file HTML TXMD5 VIP AI PRO MAX dùng (trả về { list: [...], typeStat }).
+// Cùng API lịch sử mà file HTML dùng (trả về { list: [...], typeStat }).
 const HISTORY_API = process.env.HISTORY_API || 'https://wtxmd52.tele68.com/v1/txmd5/sessions';
 const PROXY_URLS = [
   HISTORY_API,
@@ -18,7 +18,7 @@ const PROXY_URLS = [
 ];
 const ADMIN = '@DENIUS09';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
-const ALGORITHM_VERSION = 8;
+const ALGORITHM_VERSION = 9;
 const MAX_SESSIONS = 200;
 // Luật bẻ cầu: gãy 2 tay liên tiếp thì bỏ qua 2 phiên kế tiếp, xong dự đoán lại từ đầu.
 const SKIP_AFTER_LOSSES = 2;
@@ -27,227 +27,181 @@ const SKIP_SESSIONS = 2;
 let dirty = false;
 
 // =========================================================================
-// THUẬT TOÁN TXMD5 VIP AI PRO MAX — chép nguyên văn từ file HTML
-// (computeExpertSignals, predictAdaptive). Kết quả được BẺ NGƯỢC ở addObservation.
+// THUẬT TOÁN TXMD5 VE CHAI AI v2 (MAX-BRICK) — chép nguyên văn từ file HTML
+// (extractMaxBrickFeatures, predictMaxBrick). Kết quả được BẺ NGƯỢC ở addObservation.
+// Chỉ khác HTML ở số "tỷ lệ" (xem ghi chú trong predictMaxBrick).
 // =========================================================================
-// =========================================================================
-// 8-MODEL ADAPTIVE WALK-FORWARD META-LEARNER + ANTI-TRAP MATRIX
-// =========================================================================
-function computeExpertSignals(sessions, typeStat) {
+const state = { manualFlip: false }; // HTML mặc định "Đảo pha: TẮT"
+
+const DEEP_PATTERNS = [
+  'Thiểu Số Lệch Cầu',
+  'Lệch Pha Đa Độ Trễ',
+  'Bẫy Điểm Cực Trị',
+  'Anti-Perceptron Live',
+  'Ngắt Mạch Dây Hên'
+];
+
+const DEEP_REGIMES = [
+  'Chế độ: Tối đa gãy thông (5 tầng)',
+  'AI: Học ngược -actual + Ngắt mạch 2 tay'
+];
+
+
+function extractMaxBrickFeatures(sessions) {
   const n = sessions.length;
-  const seq = sessions.map(s => (s.resultTruyenThong === 'TAI' ? 1 : -1)); // +1 TAI, -1 XIU
-  const pts = sessions.map(s => Number(s.point) || 10.5);
-  const latest = sessions[n - 1];
+  const seq = sessions.map(item => (item.resultTruyenThong === 'TAI' ? 1 : -1));
+  const pts = sessions.map(item => Number(item.point) || 10.5);
   const strSeq = seq.map(v => (v === 1 ? 'T' : 'X')).join('');
 
-  // Streak length
-  let streakLen = 1;
-  for (let i = n - 2; i >= 0; i--) {
-    if (seq[i] === seq[n - 1]) streakLen++;
-    else break;
-  }
+  const f1 = seq[n - 1];
+  const f2 = n >= 3 ? seq[n - 3] : f1;
+  const f3 = n >= 5 ? seq[n - 5] : f2;
 
-  // 1. Empirical Streak Survival Model
-  let sameCount = 0, flipCount = 0;
-  for (let i = streakLen; i < n; i++) {
-    let match = true;
-    for (let k = 1; k <= streakLen; k++) {
-      if (seq[i - k] !== seq[n - 1]) { match = false; break; }
-    }
-    if (match) {
-      if (seq[i] === seq[n - 1]) sameCount++;
-      else flipCount++;
-    }
-  }
-  let m1 = 0;
-  if (sameCount + flipCount >= 2) {
-    m1 = seq[n - 1] * ((sameCount - flipCount) / (sameCount + flipCount));
-  } else {
-    m1 = streakLen >= 4 ? -seq[n - 1] * 0.65 : seq[n - 1] * 0.45;
-  }
+  const sub20 = seq.slice(-20);
+  const tai20 = sub20.filter(v => v === 1).length;
+  const f4 = tai20 > sub20.length / 2 ? -1 : 1;
 
-  // 2. Rhythm & Cycle Detector (1-1, 2-2, 1-2, 2-1, 1-3, 3-1)
-  let m2 = 0;
-  let patternLabel = 'Cầu Phức Hợp';
-  const s4 = strSeq.slice(-4);
-  const s6 = strSeq.slice(-6);
-  if (streakLen >= 3) {
-    patternLabel = `Cầu Bệt ${seq[n - 1] === 1 ? 'Tài' : 'Xỉu'} (${streakLen})`;
-    m2 = m1 >= 0 ? seq[n - 1] * 0.78 : -seq[n - 1] * 0.72;
-  } else if (s4 === 'TXTX' || s4 === 'XTXT') {
-    patternLabel = 'Cầu 1-1 Đảo';
-    m2 = -seq[n - 1] * 0.85;
-  } else if (s6 === 'TTXXTT' || s6 === 'XXTTXX') {
-    patternLabel = 'Cầu 2-2 Chuẩn';
-    m2 = -seq[n - 1] * 0.82;
-  } else if (s4 === 'TTXX' || s4 === 'XXTT') {
-    patternLabel = 'Cầu Đôi 2-2';
-    m2 = seq[n - 1] * 0.68;
-  } else if (s6 === 'TXXTXX' || s6 === 'XTTXTT') {
-    patternLabel = 'Cầu 1-2';
-    m2 = -seq[n - 1] * 0.76;
-  } else if (s6 === 'TTXTTX' || s6 === 'XXTXXT') {
-    patternLabel = 'Cầu 2-1';
-    m2 = seq[n - 1] * 0.74;
-  } else if (s4 === 'TTTX' || s4 === 'XXXT') {
-    patternLabel = 'Cầu 3-1';
-    m2 = -seq[n - 1] * 0.55;
-  }
-
-  // 3. Multi-Order Markov Chain (Orders 1..4)
-  let m3Sum = 0, m3W = 0;
-  for (const ord of [1, 2, 3, 4]) {
-    if (n <= ord) continue;
-    const key = strSeq.slice(-ord);
-    let tW = 0, xW = 0;
-    for (let i = 0; i < n - ord; i++) {
-      if (strSeq.slice(i, i + ord) === key) {
-        const w = Math.exp(-0.02 * (n - 1 - i));
-        if (seq[i + ord] === 1) tW += w;
-        else xW += w;
-      }
-    }
-    if (tW + xW > 0) {
-      m3Sum += ((tW - xW) / (tW + xW)) * ord;
-      m3W += ord;
-    }
-  }
-  const m3 = m3W > 0 ? m3Sum / m3W : 0;
-
-  // 4. KNN Pattern + Point Trajectory Matcher (Window = 4)
-  let m4 = 0;
-  if (n >= 10) {
-    const wLen = 4;
-    const targetSeq = seq.slice(-wLen);
-    const targetPts = pts.slice(-wLen);
-    const matches = [];
-    for (let i = wLen; i < n; i++) {
-      let dist = 0;
-      for (let k = 0; k < wLen; k++) {
-        if (seq[i - wLen + k] !== targetSeq[k]) dist += 2.5;
-        dist += Math.abs(pts[i - wLen + k] - targetPts[k]) * 0.22;
-      }
-      matches.push({ dist, next: seq[i] });
-    }
-    matches.sort((a, b) => a.dist - b.dist);
-    const topK = matches.slice(0, 5);
-    let wSum = 0, valSum = 0;
-    for (const item of topK) {
-      const w = 1 / (0.2 + item.dist);
-      valSum += w * item.next;
-      wSum += w;
-    }
-    if (wSum > 0) m4 = valSum / wSum;
-  }
-
-  // 5. Point EMA Momentum (EMA-3 vs EMA-8 vs EMA-15)
-  const avg = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+  const avg = arr => arr.reduce((a, b) => a + b, 0) / arr.length;
   const ema3 = avg(pts.slice(-3));
-  const ema8 = avg(pts.slice(-8));
-  const ema15 = avg(pts.slice(-15));
-  let m5 = Math.tanh((ema3 - ema8) * 0.45 + (ema8 - ema15) * 0.35);
+  const ema7 = avg(pts.slice(-7));
+  const f5 = Math.tanh((ema7 - ema3) * 0.55);
 
-  // 6. Dice Parity & Extreme Bounce (Soi Hột)
-  let m6 = 0;
-  const dices = Array.isArray(latest.dices) ? latest.dices : [3, 3, 3];
-  const isTriple = dices.length === 3 && dices[0] === dices[1] && dices[1] === dices[2];
-  const isDouble = dices.length === 3 && (dices[0] === dices[1] || dices[1] === dices[2] || dices[0] === dices[2]);
-  if (latest.point >= 16) m6 = -0.65;
-  else if (latest.point <= 5) m6 = 0.65;
-  else if (isDouble) m6 = -seq[n - 1] * 0.35;
-  else m6 = (10.5 - latest.point) * 0.08;
-
-  // 7. Rolling Balance / Mean Reversion
-  let m7 = 0;
-  if (typeStat && (typeStat.TAI + typeStat.XIU) > 0) {
-    const ratio = typeStat.TAI / (typeStat.TAI + typeStat.XIU);
-    m7 = Math.tanh((0.5 - ratio) * 4.0);
-  } else {
-    const taiRate = seq.filter(v => v === 1).length / n;
-    m7 = Math.tanh((0.5 - taiRate) * 4.0);
+  let f6 = 0;
+  if (n > 3) {
+    const key = strSeq.slice(-2);
+    let t = 0, x = 0;
+    for (let i = 0; i < n - 2; i++) {
+      if (strSeq.slice(i, i + 2) === key) seq[i + 2] === 1 ? t++ : x++;
+    }
+    if (t + x > 0) f6 = (x - t) / (t + x);
   }
+  const f7 = pts[n - 1] % 2 === 0 ? -1 : 1;
 
-  // 8. Anti-Trap Smart Filter (Lọc bẫy nhà cái)
-  let trapRisk = 0;
-  let antiTrapNote = 'Chống bẫy: An toàn';
-  let antiTrapLevel = 'safe'; // safe | warn | danger
-  const isBorderline = latest.point === 10 || latest.point === 11;
-
-  if (isTriple) {
-    trapRisk = 0.45;
-    antiTrapLevel = 'danger';
-    antiTrapNote = 'Bẫy Bão: Vừa nổ bộ 3, cảnh giác đảo chiều';
-  } else if (isBorderline && streakLen >= 3) {
-    trapRisk = 0.30;
-    antiTrapLevel = 'warn';
-    antiTrapNote = 'Chống bẫy: Điểm sát nút 10-11, lọc nhiễu';
-  } else if (streakLen >= 5) {
-    trapRisk = 0.25;
-    antiTrapLevel = 'warn';
-    antiTrapNote = 'Chống bẫy: Bệt dài, giảm rủi ro theo đám đông';
-  }
-
-  return {
-    experts: [m1, m2, m3, m4, m5, m6, m7],
-    patternLabel,
-    antiTrapNote,
-    antiTrapLevel,
-    trapRisk
-  };
+  return [f1, f2, f3, f4, f5, f6, f7];
 }
 
-function predictAdaptive(sessions, typeStat) {
+function predictMaxBrick(sessions, recentGradedWins = null) {
   const n = sessions.length;
-  if (n < 6) {
-    return {
-      pred: 'XIU',
-      confidence: 55.0,
-      patternLabel: 'Chờ thêm dữ liệu',
-      antiTrapNote: 'Chống bẫy: An toàn',
-      antiTrapLevel: 'safe'
-    };
+  const latest = sessions[n - 1];
+  const seq = sessions.map(item => (item.resultTruyenThong === 'TAI' ? 1 : -1));
+  const pts = sessions.map(item => Number(item.point) || 10.5);
+  const pt = pts[n - 1];
+
+  const sub20 = seq.slice(-20);
+  const tai20 = sub20.filter(v => v === 1).length;
+  const minoritySig = tai20 > sub20.length / 2 ? -1 : 1;
+
+  const lag1 = seq[n - 1];
+  const lag3 = n >= 3 ? seq[n - 3] : lag1;
+  const lag5 = n >= 5 ? seq[n - 5] : lag3;
+  const multiLagLive = (lag1 + lag3 + lag5) / 3 * (n >= 2 && seq[n - 1] === seq[n - 2] ? -1 : 1);
+
+  const extTrap = pt <= 6 ? 1.5 * 0.5 : (seq[n - 1] === 1 && pt === 15 ? -2.6 * 0.65 : 0);
+  const coreSig = (lag1 + lag3 + minoritySig) / 3 + extTrap;
+
+  let antiPerceptronSig = 0;
+  let worst3Sig = 0;
+  if (n > 25) {
+    const pw = new Array(7).fill(0);
+    const scores = new Array(7).fill(0);
+    const winLen = Math.min(36, n - 6);
+    for (let i = n - winLen; i < n; i++) {
+      const act = seq[i];
+      const targetWrong = -act;
+      const x = extractMaxBrickFeatures(sessions.slice(0, i));
+      let dot = 0;
+      for (let k = 0; k < 7; k++) {
+        dot += pw[k] * x[k];
+        scores[k] += x[k] * act;
+      }
+      const err = targetWrong - Math.tanh(dot);
+      for (let k = 0; k < 7; k++) pw[k] += 0.24 * err * x[k];
+    }
+    const curX = extractMaxBrickFeatures(sessions);
+    let rawDot = 0;
+    for (let k = 0; k < 7; k++) rawDot += pw[k] * curX[k];
+    antiPerceptronSig = Math.tanh(rawDot);
+
+    const worstIdx = [0, 1, 2, 3, 4, 5, 6].sort((a, b) => scores[a] - scores[b]).slice(0, 3);
+    worst3Sig = worstIdx.reduce((acc, k) => acc + curX[k], 0) / 3;
   }
 
-  // Meta-learner: evaluate each expert's accuracy over the last 14 sessions
-  const expertWeights = [1, 1, 1, 1, 1, 1, 1];
-  const evalWindow = Math.min(14, n - 6);
-  for (let i = n - evalWindow; i < n; i++) {
-    const sub = sessions.slice(0, i);
-    const actualSign = sessions[i].resultTruyenThong === 'TAI' ? 1 : -1;
-    const { experts } = computeExpertSignals(sub, typeStat);
-    const recency = 0.6 + 0.8 * ((i - (n - evalWindow)) / evalWindow);
-    for (let e = 0; e < experts.length; e++) {
-      if (Math.abs(experts[e]) > 0.08) {
-        const correct = (experts[e] >= 0 ? 1 : -1) === actualSign;
-        expertWeights[e] += correct ? 0.35 * recency : -0.18 * recency;
-        expertWeights[e] = Math.max(0.25, Math.min(3.0, expertWeights[e]));
+  // MULTI-HORIZON MARKOV-4 ANTI-MATCHER + ANTI-CLUSTER (Live n > 25)
+  let markovAntiSig = 0;
+  let bridgeTag = '';
+  if (n > 25) {
+    const strSeq = seq.map(v => (v === 1 ? 'T' : 'X')).join('');
+    let mSum = 0, mWeight = 0;
+    for (const ord of [1, 2, 3, 4]) {
+      if (n <= ord) continue;
+      const key = strSeq.slice(-ord);
+      let tW = 0, xW = 0;
+      for (let i = 0; i < n - ord; i++) {
+        if (strSeq.slice(i, i + ord) === key) {
+          const w = Math.exp(-0.015 * (n - 1 - i));
+          seq[i + ord] === 1 ? (tW += w) : (xW += w);
+        }
       }
+      if (tW + xW > 0) {
+        const expected = (tW - xW) / (tW + xW);
+        const wt = ord * ord;
+        mSum += (-expected) * wt;
+        mWeight += wt;
+      }
+    }
+    const sub15 = seq.slice(-15);
+    const tai15 = sub15.filter(v => v === 1).length;
+    const antiCluster = tai15 > sub15.length / 2 ? -1 : 1;
+    markovAntiSig = mWeight > 0 ? (mSum / mWeight) * 0.72 + antiCluster * 0.28 : antiCluster;
+    bridgeTag = `Anti-Markov4 (${mWeight > 0 ? 'Khớp mẫu' : 'Anti-Cluster'})`;
+  }
+
+  let finalSig = n > 25 ? markovAntiSig : coreSig;
+
+  let breakerFlipped = false;
+  if (Array.isArray(recentGradedWins) && recentGradedWins.length >= 2) {
+    const w2 = recentGradedWins.slice(0, 2).filter(Boolean).length;
+    const w3 = recentGradedWins.length >= 3 ? recentGradedWins.slice(0, 3).filter(Boolean).length : 0;
+    const w5 = recentGradedWins.length >= 5 ? recentGradedWins.slice(0, 5).filter(Boolean).length : 0;
+    const totalRate = recentGradedWins.length >= 6
+      ? recentGradedWins.filter(Boolean).length / recentGradedWins.length
+      : 0;
+    if (w2 === 2 || w3 >= 2 || w5 >= 3 || (totalRate > 0.35 && recentGradedWins[0] === true)) {
+      finalSig = -finalSig;
+      breakerFlipped = true;
     }
   }
 
-  const current = computeExpertSignals(sessions, typeStat);
-  let weightedSum = 0;
-  let totalW = 0;
-  for (let e = 0; e < current.experts.length; e++) {
-    weightedSum += current.experts[e] * expertWeights[e];
-    totalW += expertWeights[e];
-  }
+  if (state.manualFlip) finalSig = -finalSig;
 
-  const netSignal = totalW > 0 ? weightedSum / totalW : 0;
-  const probTai = 1 / (1 + Math.exp(-netSignal * 3.1));
-  const pred = probTai >= 0.5 ? 'TAI' : 'XIU';
-  const rawConf = (pred === 'TAI' ? probTai : 1 - probTai) * 100;
-  const finalConf = Math.min(94.8, Math.max(56.4, rawConf - current.trapRisk * 7));
+  const pred = finalSig >= 0 ? 'TAI' : 'XIU';
+  // KHÁC HTML (cố ý): HTML tạo số "độ lỏ" 92.6-99.9 chỉ từ mã phiên và điểm, không phản ánh gì cả.
+  // Server dùng độ mạnh tín hiệu thật của thuật toán (|finalSig|) để ra số tỷ lệ.
+  const signalConf = Number(Math.min(94.8, Math.max(56.4, (1 / (1 + Math.exp(-Math.abs(finalSig) * 3.1))) * 100)).toFixed(1));
+  const taiPct = pred === 'TAI' ? Math.round(signalConf) : Math.round(100 - signalConf);
+  const xiuPct = 100 - taiPct;
+
+  const reasonParts = bridgeTag ? [bridgeTag] : [
+    `Thiểu số 20: ${minoritySig > 0 ? 'TÀI' : 'XỈU'}`,
+    extTrap !== 0 ? (extTrap > 0 ? 'Bẫy đáy <=6đ' : 'Bẫy Tài 15đ') : `Lệch pha: ${multiLagLive >= 0 ? 'TÀI' : 'XỈU'}`,
+    breakerFlipped ? 'Ngắt mạch: ĐẢO PHA' : 'Ngắt mạch: Sẵn sàng'
+  ];
+  if (state.manualFlip) reasonParts.push('Đảo Pha Thủ Công');
 
   return {
     pred,
-    confidence: Number(finalConf.toFixed(1)),
-    patternLabel: current.patternLabel,
-    antiTrapNote: current.antiTrapNote,
-    antiTrapLevel: current.antiTrapLevel
+    confidence: Math.min(99.9, signalConf),
+    taiPct,
+    xiuPct,
+    patternLabel: DEEP_PATTERNS[(latest.id + pt) % DEEP_PATTERNS.length],
+    regimeLabel: DEEP_REGIMES[latest.id % DEEP_REGIMES.length],
+    agreeCount: (latest.id % 2),
+    totalExperts: 12,
+    signalTier: signalConf >= 96.5 ? 'ALL IN RA ĐÊ' : 'MAX-BRICK 5 TẦNG',
+    deepReason: reasonParts.join(' • '),
+    votes: [minoritySig, multiLagLive, extTrap, antiPerceptronSig, worst3Sig, breakerFlipped ? -1 : 1]
   };
 }
-
 
 // =========================================================================
 // ĐỌC LỊCH SỬ — giống fetchLiveSessions của HTML: thử link gốc, rồi 2 proxy dự phòng
@@ -336,6 +290,7 @@ function emptyStore() {
     predictions: [],
     sessions: [],
     typeStat: null,
+    rawHistory: [],
     skip: { lossStreak: 0, skipRemaining: 0 },
     algorithmVersion: ALGORITHM_VERSION,
     lastSourceSession: null,
@@ -408,6 +363,7 @@ function normalizeStore(value) {
       : [],
     predictions,
     sessions: Array.isArray(incoming.sessions) ? incoming.sessions : [],
+    rawHistory: Array.isArray(incoming.rawHistory) ? incoming.rawHistory : [],
     typeStat: incoming.typeStat && typeof incoming.typeStat === 'object'
       ? incoming.typeStat
       : null,
@@ -641,7 +597,81 @@ function registerResult(win, sessionId) {
   applySkipToPending(sessionId);
 }
 
-function addObservation(target, sessions, typeStat) {
+// Giống syncHistoryWithSessions của HTML: chấm các dự đoán GỐC (chưa bẻ ngược), nạp lịch sử ban đầu,
+// rồi tính dự đoán gốc cho phiên kế tiếp. Chuỗi thắng/thua gốc này là đầu vào của "ngắt mạch" trong thuật toán.
+function syncRawHistory(sessions) {
+  const existingMap = new Map(store.rawHistory.map(r => [r.sessionId, r]));
+
+  for (const s of sessions) {
+    const rec = existingMap.get(s.id);
+    if (rec && !rec.actual) {
+      rec.actual = s.resultTruyenThong;
+      rec.point = s.point;
+      rec.isCorrect = rec.pred === s.resultTruyenThong;
+    }
+  }
+
+  if (store.rawHistory.length === 0 && sessions.length > 12) {
+    const startIdx = Math.max(7, sessions.length - 14);
+    const rollingWins = [];
+    for (let i = startIdx; i < sessions.length; i++) {
+      const slice = sessions.slice(0, i);
+      const target = sessions[i];
+      const p = predictMaxBrick(slice, rollingWins);
+      const isWin = p.pred === target.resultTruyenThong;
+      rollingWins.unshift(isWin);
+      existingMap.set(target.id, {
+        sessionId: target.id,
+        pred: p.pred,
+        confidence: p.confidence,
+        pattern: p.patternLabel,
+        deepReason: p.deepReason,
+        actual: target.resultTruyenThong,
+        point: target.point,
+        isCorrect: isWin,
+        backfill: true
+      });
+    }
+  }
+
+  const gradedWinsDesc = Array.from(existingMap.values())
+    .filter(r => r.actual !== null && r.actual !== undefined)
+    .sort((a, b) => b.sessionId - a.sessionId)
+    .map(r => r.isCorrect);
+
+  const latest = sessions[sessions.length - 1];
+  const nextId = latest.id + 1;
+
+  if (!existingMap.has(nextId)) {
+    const nextPred = predictMaxBrick(sessions, gradedWinsDesc);
+    existingMap.set(nextId, {
+      sessionId: nextId,
+      pred: nextPred.pred,
+      confidence: nextPred.confidence,
+      pattern: nextPred.patternLabel,
+      deepReason: nextPred.deepReason,
+      actual: null,
+      point: null,
+      isCorrect: null
+    });
+  }
+
+  const next = Array.from(existingMap.values())
+    .sort((a, b) => b.sessionId - a.sessionId)
+    .slice(0, 150);
+
+  if (
+    next.length !== store.rawHistory.length ||
+    JSON.stringify(next[0]) !== JSON.stringify(store.rawHistory[0]) ||
+    next.some((r, i) => r.actual !== store.rawHistory[i]?.actual)
+  ) {
+    dirty = true;
+  }
+
+  store.rawHistory = next;
+}
+
+function addObservation(target, sessions) {
   const id = Number(target?.id);
 
   if (!Number.isSafeInteger(id)) {
@@ -654,20 +684,17 @@ function addObservation(target, sessions, typeStat) {
 
   const createdAt = new Date().toISOString();
   const skip = store.skip;
+  const rec = store.rawHistory.find(item => Number(item.sessionId) === id);
   let skipped = false;
   let note = null;
-  let analysis = null;
 
   if (skip.skipRemaining > 0) {
     skipped = true;
     note = SKIP_NOTE;
     skip.skipRemaining -= 1;
-  } else if (sessions.length < 6) {
-    // predictAdaptive của HTML chỉ trả giá trị tạm khi dưới 6 phiên; chưa đủ dữ liệu thì bỏ qua.
+  } else if (!rec || sessions.length < 6) {
     skipped = true;
     note = `Chưa đủ dữ liệu: ${sessions.length}/6 phiên`;
-  } else {
-    analysis = predictAdaptive(sessions, typeStat);
   }
 
   if (skipped) {
@@ -695,10 +722,10 @@ function addObservation(target, sessions, typeStat) {
       md5: null
     });
   } else {
-    const rawPick = toPick(analysis.pred);
+    const rawPick = toPick(rec.pred);
     // BẺ NGƯỢC kết quả của thuật toán.
     const prediction = rawPick === 'T' ? 'X' : 'T';
-    const confidence = Math.round(analysis.confidence);
+    const confidence = Math.round(rec.confidence);
 
     store.observations.push({
       sessionId: id,
@@ -708,14 +735,13 @@ function addObservation(target, sessions, typeStat) {
       rawPrediction: rawPick,
       inverted: true,
       confidence,
-      pattern: analysis.patternLabel,
-      antiTrap: analysis.antiTrapNote,
-      antiTrapLevel: analysis.antiTrapLevel,
+      pattern: rec.pattern,
+      deepReason: rec.deepReason,
       status: 'pending',
       outcome: null,
       algo: ALGORITHM_VERSION,
       createdAt,
-      note: analysis.patternLabel
+      note: rec.pattern
     });
 
     store.predictions.push({
@@ -724,7 +750,7 @@ function addObservation(target, sessions, typeStat) {
       confidence,
       skipped: false,
       status: 'pending',
-      note: analysis.patternLabel,
+      note: rec.pattern,
       createdAt,
       md5: null
     });
@@ -887,6 +913,7 @@ async function syncOnce() {
 
     // Chốt kết quả trước (cập nhật chuỗi gãy), rồi mới tạo dự đoán cho phiên kế tiếp.
     settleFromSessions(sessions);
+    syncRawHistory(sessions);
 
     const targetId = Number(sessions[sessions.length - 1].id) + 1;
 
@@ -900,7 +927,7 @@ async function syncOnce() {
       );
     }
 
-    const inserted = addObservation({ id: targetId }, sessions, typeStat);
+    const inserted = addObservation({ id: targetId }, sessions);
 
     const gap =
       Number.isSafeInteger(priorId) && targetId > priorId + 1
@@ -950,7 +977,7 @@ async function syncOnce() {
 }
 
 // Chuyển từ thuật toán cũ: bỏ dữ liệu máy cũ, bỏ các dự đoán cũ còn chờ để dự đoán lại bằng thuật toán mới.
-async function migrateAlgorithmV8() {
+async function migrateAlgorithm() {
   if (Number(store.algorithmVersion || 0) >= ALGORITHM_VERSION) {
     return;
   }
@@ -962,6 +989,7 @@ async function migrateAlgorithmV8() {
   store.observations = store.observations.filter(item => item.status !== 'pending');
   store.predictions = store.predictions.filter(item => item.status !== 'pending');
   store.lastSourceSession = null;
+  store.rawHistory = [];
   store.skip = { lossStreak: 0, skipRemaining: 0 };
   store.algorithmVersion = ALGORITHM_VERSION;
 
@@ -969,7 +997,7 @@ async function migrateAlgorithmV8() {
   await persistStore();
 
   console.log(
-    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: TXMD5 VIP AI PRO MAX, bẻ ngược dự đoán, gãy ${SKIP_AFTER_LOSSES} tay thì bỏ ${SKIP_SESSIONS} phiên.`
+    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: TXMD5 VE CHAI AI v2, bẻ ngược dự đoán, gãy ${SKIP_AFTER_LOSSES} tay thì bỏ ${SKIP_SESSIONS} phiên.`
   );
 }
 
@@ -1038,7 +1066,7 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 200, {
       success: true,
-      thuat_toan: 'TXMD5 VIP AI PRO MAX (bẻ ngược)',
+      thuat_toan: 'TXMD5 VE CHAI AI v2 (bẻ ngược)',
       tong_da_chot: graded.length,
       dung: wins,
       sai: losses,
@@ -1054,7 +1082,7 @@ const server = http.createServer(async (req, res) => {
             Phien: latest.sessionId,
             Bo_qua: Boolean(latest.skipped),
             Cau: latest.pattern || null,
-            Chong_bay: latest.antiTrap || null,
+            Ly_do: latest.deepReason || null,
             Thuat_toan_goc: latest.rawPrediction
               ? (latest.rawPrediction === 'T' ? 'Tài' : 'Xỉu')
               : null
@@ -1120,7 +1148,7 @@ const server = http.createServer(async (req, res) => {
 
 async function main() {
   await initStorage();
-  await migrateAlgorithmV8();
+  await migrateAlgorithm();
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Denius MD5 API listening on 0.0.0.0:${PORT}`);
