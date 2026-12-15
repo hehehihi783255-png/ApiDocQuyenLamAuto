@@ -19,19 +19,17 @@ const RELAY_URLS = [
 ];
 const ADMIN = '@DENIUS09';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
-const ALGORITHM_VERSION = 14;
+const ALGORITHM_VERSION = 16;
 const MAX_SESSIONS = 200;
-// QUY TẮC DUY NHẤT: sai 2 tay liên tiếp -> tay thứ 3 đảo ngược dự đoán (chỉ đảo đúng tay thứ 3).
-const FLIP_AT_LOSS_STREAK = 2;
-// Săn cầu đẹp: chỉ dự đoán khi độ tin cậy >= 70, dưới 70 thì bỏ qua phiên đó.
-const MIN_CONFIDENCE = 70;
-// Thuật toán APEX luôn chạy chế độ 'follow' (thuần phân tích, không tự bẻ) — y hệt nút "Theo cầu" của HTML.
-const PLAY_MODE = 'follow';
+// Cài đặt mặc định của HTML v4.0: playMode = 'auto' (tự chuyển Theo cầu / Bẻ cầu bằng stickyCounter).
+const PLAY_MODE = 'auto';
+// Thêm duy nhất chức năng Săn Cầu Đẹp (≥70%) của HTML v4.0, luôn BẬT: dưới 70 thì bỏ qua phiên đó.
+const SNIPER_MODE = true;
 
 let dirty = false;
 
 // =========================================================================
-// APEX CORE v3.0 (Strict 3-Tier + Dual-Mode) — chép NGUYÊN VĂN từ file HTML
+// APEX CORE v4.0 (Table-Calibrated Sniper) — chép NGUYÊN VĂN từ file HTML v4.0
 // (APEX_CORE gồm detectTier1Bridge / detectTier2NGram / detectTier3Momentum / analyze / runWalkForward
 // và normalizeDataset). Không sửa chữ nào.
 // =========================================================================
@@ -48,28 +46,51 @@ let dirty = false;
         return val;
       }
 
-      // TIER 1: Exact Bridge Lock (Zero Dilution)
+      // Empirical break vs continue count at current run length L on THIS table
+      function getRunStats(seq, targetRun) {
+        let cont = 0, brk = 0, r = 1;
+        for (let i = 1; i < seq.length - 1; i++) {
+          if (seq[i] === seq[i - 1]) r++;
+          else r = 1;
+          if (r === targetRun) {
+            if (seq[i + 1] === seq[i]) cont++;
+            else brk++;
+          }
+        }
+        return { cont, brk };
+      }
+
+      // TIER 1: Table-Calibrated Bridge & Streak Lock
       function detectTier1Bridge(seq, sessions) {
         const n = seq.length;
         if (n < 4) return null;
         const last = seq[n - 1];
         const lastSum = sessions[sessions.length - 1].sum;
 
-        // Current run length
         let run = 1;
         for (let i = n - 2; i >= 0; i--) {
           if (seq[i] === last) run++;
           else break;
         }
+        const { cont, brk } = getRunStats(seq, run);
 
-        // 1. Long Streak (Bệt 4+)
+        // 1. Adaptive Streak Rule calibrated to this exact table
         if (run >= 7 || (run >= 5 && ((last === 'T' && lastSum >= 15) || (last === 'X' && lastSum <= 6)))) {
           return {
             active: true,
             pred: opp(last),
-            conf: clamp(76 + (run - 5) * 3, 76, 90),
+            conf: clamp(78 + (run - 5) * 3, 78, 92),
             bridge: `BẺ BỆT ${run} PHIÊN`,
             detail: `Bệt ${toLabel(last)} ${run} tay + tổng ${lastSum}đ chạm đỉnh → Bẻ ${toLabel(opp(last))}`
+          };
+        }
+        if (run >= 3 && brk >= 1 && cont === 0) {
+          return {
+            active: true,
+            pred: opp(last),
+            conf: 82,
+            bridge: `BẺ BỆT ${run} (NGƯỠNG BÀN)`,
+            detail: `Bệt ${run} tay trên bàn này chưa từng lên ${run + 1} (${brk}/${brk} lần gãy) → Bẻ ${toLabel(opp(last))}`
           };
         }
         if (run >= 4) {
@@ -82,7 +103,7 @@ let dirty = false;
           };
         }
 
-        // 2. Clean 1-1 Alternating (at least 3 consecutive flips: TXT or XTX)
+        // 2. Clean 1-1 Alternating (3+ consecutive flips)
         let altLen = 1;
         for (let i = n - 1; i > 0; i--) {
           if (seq[i] !== seq[i - 1]) altLen++;
@@ -92,32 +113,26 @@ let dirty = false;
           return {
             active: true,
             pred: opp(last),
-            conf: clamp(72 + Math.min(altLen, 7) * 2.5, 76, 90),
+            conf: clamp(74 + Math.min(altLen, 7) * 2.5, 77, 91),
             bridge: `CẦU ĐẢO 1-1 (${altLen} nhịp)`,
             detail: `${altLen} phiên đảo liên tiếp → Đảo sang ${toLabel(opp(last))}`
           };
         }
 
-        // 3. Exact 2-2 Cycle (TTXXTT / XXTTXX / TTXXT / XXTTX / TTXX / XXTT)
+        // 3. Structured Cycles: 2-2, 3-3, 1-2-1, 1-2 kép
         const s6 = seq.slice(-6);
         const s5 = seq.slice(-5);
         const s4 = seq.slice(-4);
-        if (s6 === 'TTXXTT') return { active: true, pred: 'X', conf: 83, bridge: 'CẦU 2-2 (TTXXTT)', detail: 'Chu kỳ 2-2 hoàn chỉnh → Chốt Xỉu' };
-        if (s6 === 'XXTTXX') return { active: true, pred: 'T', conf: 83, bridge: 'CẦU 2-2 (XXTTXX)', detail: 'Chu kỳ 2-2 hoàn chỉnh → Chốt Tài' };
-        if (s5 === 'TTXXT') return { active: true, pred: 'T', conf: 78, bridge: 'CẦU 2-2 (Nối tay 2)', detail: 'Nhịp TTXXT → Nối nốt tay Tài' };
-        if (s5 === 'XXTTX') return { active: true, pred: 'X', conf: 78, bridge: 'CẦU 2-2 (Nối tay 2)', detail: 'Nhịp XXTTX → Nối nốt tay Xỉu' };
-        if (s4 === 'TTXX') return { active: true, pred: 'T', conf: 75, bridge: 'CẦU 2-2 MỞ', detail: 'Nhịp TT-XX → Mở đầu cặp Tài' };
-        if (s4 === 'XXTT') return { active: true, pred: 'X', conf: 75, bridge: 'CẦU 2-2 MỞ', detail: 'Nhịp XX-TT → Mở đầu cặp Xỉu' };
-
-        // 4. Exact 3-3 Cycle
-        if (s6 === 'TTTXXX') return { active: true, pred: 'T', conf: 80, bridge: 'CẦU 3-3 (TTTXXX)', detail: 'Chu kỳ 3-3 → Quay đầu Tài' };
-        if (s6 === 'XXXTTT') return { active: true, pred: 'X', conf: 80, bridge: 'CẦU 3-3 (XXXTTT)', detail: 'Chu kỳ 3-3 → Quay đầu Xỉu' };
-
-        // 5. Exact 1-2-1 / 2-1-2
-        if (s5 === 'TXXTX') return { active: true, pred: 'X', conf: 75, bridge: 'CẦU 1-2-1', detail: 'Nhịp T-XX-T-X → Theo Xỉu' };
-        if (s5 === 'XTTXT') return { active: true, pred: 'T', conf: 75, bridge: 'CẦU 1-2-1', detail: 'Nhịp X-TT-X-T → Theo Tài' };
-        if (s6 === 'TTXTTX') return { active: true, pred: 'T', conf: 78, bridge: 'CẦU 2-1-2-1', detail: 'Nhịp TT-X-TT-X → Quay về Tài' };
-        if (s6 === 'XXTXXT') return { active: true, pred: 'X', conf: 78, bridge: 'CẦU 2-1-2-1', detail: 'Nhịp XX-T-XX-T → Quay về Xỉu' };
+        if (s6 === 'TTXXTT') return { active: true, pred: 'X', conf: 84, bridge: 'CẦU 2-2 (TTXXTT)', detail: 'Chu kỳ 2-2 hoàn chỉnh → Chốt Xỉu' };
+        if (s6 === 'XXTTXX') return { active: true, pred: 'T', conf: 84, bridge: 'CẦU 2-2 (XXTTXX)', detail: 'Chu kỳ 2-2 hoàn chỉnh → Chốt Tài' };
+        if (s5 === 'TTXXT') return { active: true, pred: 'T', conf: 79, bridge: 'CẦU 2-2 (Nối tay 2)', detail: 'Nhịp TTXXT → Nối nốt tay Tài' };
+        if (s5 === 'XXTTX') return { active: true, pred: 'X', conf: 79, bridge: 'CẦU 2-2 (Nối tay 2)', detail: 'Nhịp XXTTX → Nối nốt tay Xỉu' };
+        if (s6 === 'TTTXXX') return { active: true, pred: 'T', conf: 82, bridge: 'CẦU 3-3 (TTTXXX)', detail: 'Chu kỳ 3-3 → Quay đầu Tài' };
+        if (s6 === 'XXXTTT') return { active: true, pred: 'X', conf: 82, bridge: 'CẦU 3-3 (XXXTTT)', detail: 'Chu kỳ 3-3 → Quay đầu Xỉu' };
+        if (s5 === 'TXXTX') return { active: true, pred: 'X', conf: 76, bridge: 'CẦU 1-2-1', detail: 'Nhịp T-XX-T-X → Theo Xỉu' };
+        if (s5 === 'XTTXT') return { active: true, pred: 'T', conf: 76, bridge: 'CẦU 1-2-1', detail: 'Nhịp X-TT-X-T → Theo Tài' };
+        if (s6 === 'TXXTXX') return { active: true, pred: 'X', conf: 78, bridge: 'CẦU 1-2 KÉP', detail: 'Nhịp TXX-TXX → Nối Xỉu' };
+        if (s6 === 'XTTXTT') return { active: true, pred: 'T', conf: 78, bridge: 'CẦU 1-2 KÉP', detail: 'Nhịp XTT-XTT → Nối Tài' };
 
         return null;
       }
@@ -138,11 +153,11 @@ let dirty = false;
           if (total >= 2 && tCount !== xCount) {
             const pred = tCount > xCount ? 'T' : 'X';
             const winRate = Math.max(tCount, xCount) / total;
-            if (winRate >= 0.65) {
+            if (winRate >= 0.66) {
               return {
                 active: true,
                 pred,
-                conf: clamp(Math.round(62 + winRate * 22 + Math.min(total, 5) * 1.5), 64, 86),
+                conf: clamp(Math.round(66 + winRate * 18 + Math.min(total, 4)), 68, 86),
                 bridge: `LẶP CHUỖI ${k}-PHIÊN (${suffix})`,
                 detail: `Mẫu "${suffix}" lặp ${total} lần (${tCount}T/${xCount}X) → ${toLabel(pred)}`
               };
@@ -152,59 +167,51 @@ let dirty = false;
         return null;
       }
 
-      // TIER 3: Dice Sum Momentum + Window Reversion Tiebreaker
+      // TIER 3: Table-Calibrated Pair Break & Extreme Sum Tiebreaker
       function detectTier3Momentum(seq, sessions) {
         const sums = sessions.map(s => s.sum);
         const ema3 = ema(sums.slice(-10), 3);
         const ema8 = ema(sums.slice(-16), 8);
         const lastSum = sums[sums.length - 1];
+        const last = seq[seq.length - 1];
         const win10 = seq.slice(-10);
         const t10 = win10.split('').filter(c => c === 'T').length;
-        const diff = ema3 - ema8;
 
-        if (lastSum >= 15) {
-          return { active: true, pred: 'X', conf: 66, bridge: 'CỰC ĐIỂM TỔNG CAO', detail: `Tổng vừa nổ ${lastSum}đ (>=15) → Hồi Xỉu` };
+        if (seq.length >= 4 && seq[seq.length - 2] === last) {
+          const { cont, brk } = getRunStats(seq, 2);
+          if (brk > cont) {
+            const rev = opp(last);
+            return { active: true, pred: rev, conf: 72, bridge: `BẺ ĐÔI ${last}${last}`, detail: `Cầu đôi ${last}${last} trên bàn gãy ${brk}/${brk + cont} lần → Bẻ ${toLabel(rev)}` };
+          }
         }
-        if (lastSum <= 6) {
-          return { active: true, pred: 'T', conf: 66, bridge: 'CỰC ĐIỂM TỔNG THẤP', detail: `Tổng vừa nổ ${lastSum}đ (<=6) → Hồi Tài` };
-        }
-        if (t10 >= 7) {
-          return { active: true, pred: 'X', conf: 64, bridge: 'LỆCH CÂN BẰNG 10 PHIÊN', detail: `10 phiên gần nhất lệch ${t10}T-${10 - t10}X → Kéo Xỉu` };
-        }
-        if (t10 <= 3) {
-          return { active: true, pred: 'T', conf: 64, bridge: 'LỆCH CÂN BẰNG 10 PHIÊN', detail: `10 phiên gần nhất lệch ${t10}T-${10 - t10}X → Kéo Tài` };
-        }
-        const last = seq[seq.length - 1];
-        if (seq.length >= 2 && seq[seq.length - 2] === last) {
-          const rev = opp(last);
-          return { active: true, pred: rev, conf: 65, bridge: `BẺ ĐÔI ${last}${last}`, detail: `Vừa lặp 2 tay ${toLabel(last)} → Bẻ về ${toLabel(rev)}` };
-        }
+        if (lastSum >= 15) return { active: true, pred: 'X', conf: 65, bridge: 'CỰC ĐIỂM TỔNG CAO', detail: `Tổng vừa nổ ${lastSum}đ (>=15) → Hồi Xỉu` };
+        if (lastSum <= 6) return { active: true, pred: 'T', conf: 65, bridge: 'CỰC ĐIỂM TỔNG THẤP', detail: `Tổng vừa nổ ${lastSum}đ (<=6) → Hồi Tài` };
+        if (t10 >= 7) return { active: true, pred: 'X', conf: 64, bridge: 'LỆCH 10 PHIÊN', detail: `10 phiên gần nhất lệch ${t10}T-${10 - t10}X → Kéo Xỉu` };
+        if (t10 <= 3) return { active: true, pred: 'T', conf: 64, bridge: 'LỆCH 10 PHIÊN', detail: `10 phiên gần nhất lệch ${t10}T-${10 - t10}X → Kéo Tài` };
+
+        const diff = ema3 - ema8;
         const pred = diff >= 0 ? 'T' : 'X';
         return {
           active: true,
           pred,
-          conf: clamp(Math.round(58 + Math.abs(diff) * 6), 58, 66),
-          bridge: 'ĐỘNG LƯỢNG EMA',
-          detail: `EMA3 (${ema3.toFixed(1)}) vs EMA8 (${ema8.toFixed(1)}) → Nghiêng ${toLabel(pred)}`
+          conf: clamp(Math.round(55 + Math.abs(diff) * 4), 55, 62),
+          bridge: 'NHIỄU / CHỜ CẦU',
+          detail: `Chưa có cầu rõ (EMA3 ${ema3.toFixed(1)} vs EMA8 ${ema8.toFixed(1)}) → Nghiêng nhẹ ${toLabel(pred)}`
         };
       }
 
-      function analyze(sessions, playMode, lossStreak) {
+      function analyze(sessions, playMode, stickyCounter, sniperMode) {
         const seq = sessions.map(s => (s.result === 'Tài' ? 'T' : 'X')).join('');
         const t1 = detectTier1Bridge(seq, sessions);
         const t2 = detectTier2NGram(seq);
         const t3 = detectTier3Momentum(seq, sessions);
 
-        let chosen = t1 || t2 || t3;
-        let tierName = t1 ? 'Tầng 1 (Khóa Cầu)' : (t2 ? 'Tầng 2 (Chuỗi Lặp)' : 'Tầng 3 (Động Lượng)');
+        const chosen = t1 || t2 || t3;
+        const tierName = t1 ? 'Tầng 1 (Khóa Cầu)' : (t2 ? 'Tầng 2 (Chuỗi Lặp)' : 'Tầng 3 (Lọc Nhiễu)');
 
-        // Dual-Mode Auto-Switch
         let isCounter = false;
-        if (playMode === 'counter') {
-          isCounter = true;
-        } else if (playMode === 'auto' && lossStreak >= 2) {
-          isCounter = true;
-        }
+        if (playMode === 'counter') isCounter = true;
+        else if (playMode === 'auto' && stickyCounter) isCounter = true;
 
         const finalChar = isCounter ? opp(chosen.pred) : chosen.pred;
         const finalPred = toLabel(finalChar);
@@ -212,9 +219,10 @@ let dirty = false;
         const probTaiPct = finalPred === 'Tài' ? conf : 100 - conf;
         const probXiuPct = 100 - probTaiPct;
 
-        let gate = { label: 'THĂM DÒ / CHỜ', cls: 'bg-slate-800 text-slate-300 border-slate-700' };
-        if (conf >= 76) gate = { label: 'VÀO MẠNH', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/40' };
-        else if (conf >= 64) gate = { label: 'VÀO VỪA', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35' };
+        let gate = { label: 'THĂM DÒ / CHỜ', cls: 'bg-slate-800 text-slate-300 border-slate-700', skip: false };
+        if (conf >= 76) gate = { label: 'VÀO MẠNH', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/40', skip: false };
+        else if (conf >= 70) gate = { label: 'VÀO CHUẨN', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35', skip: false };
+        else if (sniperMode) gate = { label: 'BỎ QUA (CHỜ CẦU ĐẸP)', cls: 'bg-rose-500/15 text-rose-300 border-rose-400/35', skip: true };
 
         const reason = isCounter
           ? `[CHẾ ĐỘ BẺ CẦU] Đảo ngược tín hiệu ${chosen.bridge} → Chốt ${finalPred}. (${chosen.detail})`
@@ -232,33 +240,33 @@ let dirty = false;
           reason,
           tiers: [
             { title: 'Tầng 1: Khóa Cầu Chuẩn', status: t1 ? toLabel(t1.pred) : 'Không có', conf: t1 ? t1.conf : 0, note: t1 ? t1.detail : 'Chưa vào nhịp bệt/1-1/2-2/3-3 rõ', active: Boolean(t1) },
-            { title: 'Tầng 2: Khớp Chuỗi Lặp', status: t2 ? toLabel(t2.pred) : 'Không có', conf: t2 ? t2.conf : 0, note: t2 ? t2.detail : 'Chưa có mẫu lặp k>=3 đủ mạnh', active: !t1 && Boolean(t2) },
-            { title: 'Tầng 3: Động Lượng Tổng', status: toLabel(t3.pred), conf: t3.conf, note: t3.detail, active: !t1 && !t2 }
+            { title: 'Tầng 2: Khớp Chuỗi Lặp', status: t2 ? toLabel(t2.pred) : 'Không có', conf: t2 ? t2.conf : 0, note: t2 ? t2.detail : 'Chưa có mẫu lặp k>=2 đủ mạnh', active: !t1 && Boolean(t2) },
+            { title: 'Tầng 3: Bẻ Đôi & Tổng Điểm', status: toLabel(t3.pred), conf: t3.conf, note: t3.detail, active: !t1 && !t2 }
           ]
         };
       }
 
-      function runWalkForward(sessions, playMode) {
+      function runWalkForward(sessions, playMode, sniperMode) {
         if (sessions.length < 8) return { total: 0, wins: 0, rate: 0, maxLoss: 0 };
         let wins = 0, total = 0, curLoss = 0, maxLoss = 0;
-        let stickyCounter = false, modeLosses = 0;
+        const followRecent = [];
         const startIdx = Math.min(6, Math.floor(sessions.length / 2));
         for (let i = startIdx; i < sessions.length; i++) {
-          const effectiveMode = playMode === 'auto' ? (stickyCounter ? 'counter' : 'follow') : playMode;
-          const pred = analyze(sessions.slice(0, i), effectiveMode, curLoss);
+          const recentFollowWins = followRecent.slice(-4).filter(Boolean).length;
+          const useCounter = playMode === 'auto' && followRecent.length >= 4 && recentFollowWins <= 1;
+          const basePred = analyze(sessions.slice(0, i), 'follow', false, sniperMode);
+          const pred = playMode === 'counter' || useCounter
+            ? { ...basePred, prediction: basePred.prediction === 'Tài' ? 'Xỉu' : 'Tài' }
+            : basePred;
+          followRecent.push(basePred.prediction === sessions[i].result);
+          if (sniperMode && pred.gate.skip) continue;
           total++;
           if (pred.prediction === sessions[i].result) {
             wins++;
             curLoss = 0;
-            modeLosses = 0;
           } else {
             curLoss++;
-            modeLosses++;
             if (curLoss > maxLoss) maxLoss = curLoss;
-            if (playMode === 'auto' && modeLosses >= 2) {
-              stickyCounter = !stickyCounter;
-              modeLosses = 0;
-            }
           }
         }
         return { total, wins, rate: total > 0 ? (wins / total) * 100 : 0, maxLoss };
@@ -398,7 +406,8 @@ function freshHyp() {
     history: [],
     lastBacktest: null,
     pending: null,
-    lastAnalysis: null
+    lastAnalysis: null,
+    stickyCounter: false
   };
 }
 
@@ -417,7 +426,8 @@ function normalizeHyp(value) {
       : null,
     lastAnalysis: value.lastAnalysis && typeof value.lastAnalysis === 'object'
       ? value.lastAnalysis
-      : null
+      : null,
+    stickyCounter: Boolean(value.stickyCounter)
   };
 }
 
@@ -750,23 +760,9 @@ function settleObservation(sessionId, settled) {
   return true;
 }
 
-// Luật đảo tay thứ 3: đảo đúng dự đoán, giữ nguyên độ tin cậy của tín hiệu gốc.
-function applyFlip(analysis) {
-  const flippedPrediction = analysis.prediction === 'Tài' ? 'Xỉu' : 'Tài';
-
-  return {
-    ...analysis,
-    prediction: flippedPrediction,
-    probTaiPct: analysis.probXiuPct,
-    probXiuPct: analysis.probTaiPct,
-    flipped: true,
-    reason: `[ĐẢO TAY 3] Sai ${FLIP_AT_LOSS_STREAK} tay liên tiếp → đảo ${analysis.prediction} thành ${flippedPrediction}. (${analysis.reason})`
-  };
-}
-
 // =========================================================================
 // processNewSessions của HTML — cùng thứ tự: chốt phiên chờ (ghi lịch sử đối soát),
-// phân tích bằng trọng số mới + chuỗi thua, rồi tạo dự đoán cho phiên kế tiếp.
+// phân tích bằng APEX CORE (stickyCounter + Săn Cầu Đẹp), rồi tạo dự đoán cho phiên kế tiếp.
 // =========================================================================
 function processNewSessions(sessionsIn) {
   if (!sessionsIn || !sessionsIn.length) return null;
@@ -794,6 +790,12 @@ function processNewSessions(sessionsIn) {
       });
       if (hist.length > 100) hist.length = 100;
 
+      // Y hệt HTML: 4 tay gần nhất đúng <= 1 thì đổi qua lại Theo cầu <-> Bẻ cầu.
+      const recent4 = hist.slice(0, 4);
+      const recentWins = recent4.filter(h => h.win).length;
+      if (PLAY_MODE === 'auto' && recent4.length >= 4 && recentWins <= 1) {
+        hyp.stickyCounter = !hyp.stickyCounter;
+      }
     }
 
     settleObservation(pending.targetId, settled);
@@ -805,11 +807,11 @@ function processNewSessions(sessionsIn) {
   let analysis = null;
 
   if (!hyp.pending || hyp.pending.targetId !== nextId) {
-    // Phân tích APEX CORE nguyên bản (chế độ 'follow'), lossStreak = 0 để thuật toán không tự bẻ.
-    analysis = APEX_CORE.analyze(sessions, PLAY_MODE, 0);
-    hyp.lastBacktest = APEX_CORE.runWalkForward(sessions, PLAY_MODE);
+    // Y hệt HTML: APEX_CORE.analyze(sessions, playMode, stickyCounter, sniperMode).
+    analysis = APEX_CORE.analyze(sessions, PLAY_MODE, Boolean(hyp.stickyCounter), SNIPER_MODE);
+    hyp.lastBacktest = APEX_CORE.runWalkForward(sessions, PLAY_MODE, SNIPER_MODE);
 
-    if (analysis.confidence < MIN_CONFIDENCE) {
+    if (analysis.gate.skip) {
       // Săn cầu đẹp: độ tin cậy dưới 70 -> không dự đoán, không tính thắng/thua.
       hyp.pending = {
         targetId: nextId,
@@ -823,14 +825,10 @@ function processNewSessions(sessionsIn) {
         skipped: true,
         prediction: null,
         confidence: null,
-        reason: `Bỏ qua phiên: độ tin cậy ${analysis.confidence}% < ${MIN_CONFIDENCE}% (chờ cầu đẹp). Tín hiệu gốc: ${analysis.prediction} — ${analysis.bridgeLabel}.`
+        reason: `Bỏ qua phiên: độ tin cậy ${analysis.confidence}% < 70% (Săn Cầu Đẹp, chờ cầu đẹp). Tín hiệu gốc: ${analysis.prediction} — ${analysis.bridgeLabel}.`
       };
       addObservation(hyp.pending, hyp.lastAnalysis);
     } else {
-      if (getLossStreak() === FLIP_AT_LOSS_STREAK) {
-        analysis = applyFlip(analysis);
-      }
-
       hyp.pending = {
         targetId: nextId,
         prediction: analysis.prediction,
@@ -846,7 +844,7 @@ function processNewSessions(sessionsIn) {
         tierName: analysis.tierName,
         bridge: analysis.bridgeLabel,
         gate: analysis.gate.label,
-        flipped: Boolean(analysis.flipped),
+        isCounter: analysis.isCounter,
         reason: analysis.reason,
         tiers: analysis.tiers.map(t => ({
           title: t.title,
@@ -1045,7 +1043,7 @@ async function migrateAlgorithm() {
   await persistStore();
 
   console.log(
-    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: APEX CORE v3.0 (Strict 3-Tier + Dual-Mode). Dữ liệu cũ cất ở mục legacy.`
+    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: APEX CORE v4.0 (Table-Calibrated Sniper). Dữ liệu cũ cất ở mục legacy.`
   );
 }
 
@@ -1107,8 +1105,10 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 200, {
       success: true,
-      thuat_toan: 'APEX CORE v3.0 (Strict 3-Tier)',
-      quy_tac: `Sai ${FLIP_AT_LOSS_STREAK} tay liên tiếp → tay thứ 3 đảo ngược (chỉ tay 3). Chỉ dự đoán khi độ tin cậy ≥ ${MIN_CONFIDENCE}%.`,
+      thuat_toan: 'APEX CORE v4.0 (Table-Calibrated Sniper)',
+      che_do_choi: PLAY_MODE,
+      che_do_hien_tai: store.hyp.stickyCounter ? 'BẺ CẦU' : 'THEO CẦU',
+      san_cau_dep: 'BẬT (độ tin cậy ≥ 70%)',
       tong: hist.length,
       dung: wins,
       sai: losses,
@@ -1201,7 +1201,7 @@ async function main() {
   await syncOnce();
 
   console.log(
-    `Source polling interval: ${POLL_INTERVAL_MS}ms; APEX CORE v3.0; nguồn: history.list (dự phòng data.nextSession)`
+    `Source polling interval: ${POLL_INTERVAL_MS}ms; APEX CORE v4.0; nguồn: history.list (dự phòng data.nextSession)`
   );
 
   setInterval(syncOnce, POLL_INTERVAL_MS).unref();
