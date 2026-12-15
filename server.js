@@ -19,13 +19,14 @@ const RELAY_URLS = [
 ];
 const ADMIN = '@DENIUS09';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
-const ALGORITHM_VERSION = 13;
+const ALGORITHM_VERSION = 14;
 const MAX_SESSIONS = 200;
-// Quy tắc bỏ qua phiên: sai 2 tay liên tiếp trong chu kỳ -> bỏ 1 tay (bỏ qua 1 phiên tiếp theo).
-const SKIP_AFTER_CYCLE_LOSSES = 2;
-const SKIP_SESSIONS = 1;
-// Chế độ chơi của APEX CORE (giống state.playMode của HTML): 'auto' | 'follow' | 'counter'.
-const PLAY_MODE = ['auto', 'follow', 'counter'].includes(process.env.PLAY_MODE) ? process.env.PLAY_MODE : 'auto';
+// QUY TẮC DUY NHẤT: sai 2 tay liên tiếp -> tay thứ 3 đảo ngược dự đoán (chỉ đảo đúng tay thứ 3).
+const FLIP_AT_LOSS_STREAK = 2;
+// Săn cầu đẹp: chỉ dự đoán khi độ tin cậy >= 70, dưới 70 thì bỏ qua phiên đó.
+const MIN_CONFIDENCE = 70;
+// Thuật toán APEX luôn chạy chế độ 'follow' (thuần phân tích, không tự bẻ) — y hệt nút "Theo cầu" của HTML.
+const PLAY_MODE = 'follow';
 
 let dirty = false;
 
@@ -397,9 +398,7 @@ function freshHyp() {
     history: [],
     lastBacktest: null,
     pending: null,
-    lastAnalysis: null,
-    cycleLosses: 0,
-    skipRemaining: 0
+    lastAnalysis: null
   };
 }
 
@@ -418,13 +417,7 @@ function normalizeHyp(value) {
       : null,
     lastAnalysis: value.lastAnalysis && typeof value.lastAnalysis === 'object'
       ? value.lastAnalysis
-      : null,
-    cycleLosses: Number.isSafeInteger(Number(value.cycleLosses))
-      ? Math.max(0, Number(value.cycleLosses))
-      : 0,
-    skipRemaining: Number.isSafeInteger(Number(value.skipRemaining))
-      ? Math.max(0, Number(value.skipRemaining))
-      : 0
+      : null
   };
 }
 
@@ -757,6 +750,20 @@ function settleObservation(sessionId, settled) {
   return true;
 }
 
+// Luật đảo tay thứ 3: đảo đúng dự đoán, giữ nguyên độ tin cậy của tín hiệu gốc.
+function applyFlip(analysis) {
+  const flippedPrediction = analysis.prediction === 'Tài' ? 'Xỉu' : 'Tài';
+
+  return {
+    ...analysis,
+    prediction: flippedPrediction,
+    probTaiPct: analysis.probXiuPct,
+    probXiuPct: analysis.probTaiPct,
+    flipped: true,
+    reason: `[ĐẢO TAY 3] Sai ${FLIP_AT_LOSS_STREAK} tay liên tiếp → đảo ${analysis.prediction} thành ${flippedPrediction}. (${analysis.reason})`
+  };
+}
+
 // =========================================================================
 // processNewSessions của HTML — cùng thứ tự: chốt phiên chờ (ghi lịch sử đối soát),
 // phân tích bằng trọng số mới + chuỗi thua, rồi tạo dự đoán cho phiên kế tiếp.
@@ -775,7 +782,7 @@ function processNewSessions(sessionsIn) {
     const win = settled.result === pending.prediction;
     const hist = hyp.history;
 
-    // Phiên bỏ qua: không tính thắng/thua, không đổi bộ đếm, không cập nhật trọng số.
+    // Phiên bỏ qua (độ tin cậy < 70): không tính thắng/thua.
     if (!pending.skipped && !hist.some(h => h.phien === pending.targetId)) {
       hist.unshift({
         phien: pending.targetId,
@@ -787,16 +794,6 @@ function processNewSessions(sessionsIn) {
       });
       if (hist.length > 100) hist.length = 100;
 
-      // Bộ đếm thua của chu kỳ (chuỗi thua tổng thể vẫn lấy từ hist qua getLossStreak).
-      if (win) {
-        hyp.cycleLosses = 0;
-      } else {
-        hyp.cycleLosses += 1;
-        if (hyp.cycleLosses >= SKIP_AFTER_CYCLE_LOSSES) {
-          hyp.skipRemaining = SKIP_SESSIONS;
-          hyp.cycleLosses = 0;
-        }
-      }
     }
 
     settleObservation(pending.targetId, settled);
@@ -808,27 +805,31 @@ function processNewSessions(sessionsIn) {
   let analysis = null;
 
   if (!hyp.pending || hyp.pending.targetId !== nextId) {
-    if (hyp.skipRemaining > 0) {
-      // Quy tắc bỏ qua phiên: không dự đoán, không tính thắng/thua.
-      hyp.skipRemaining -= 1;
+    // Phân tích APEX CORE nguyên bản (chế độ 'follow'), lossStreak = 0 để thuật toán không tự bẻ.
+    analysis = APEX_CORE.analyze(sessions, PLAY_MODE, 0);
+    hyp.lastBacktest = APEX_CORE.runWalkForward(sessions, PLAY_MODE);
+
+    if (analysis.confidence < MIN_CONFIDENCE) {
+      // Săn cầu đẹp: độ tin cậy dưới 70 -> không dự đoán, không tính thắng/thua.
       hyp.pending = {
         targetId: nextId,
         prediction: null,
         confidence: null,
         skipped: true,
-        bridge: 'BỎ QUA PHIÊN'
+        bridge: 'CHỜ CẦU ĐẸP'
       };
       hyp.lastAnalysis = {
         targetId: nextId,
         skipped: true,
         prediction: null,
         confidence: null,
-        reason: `Bỏ qua phiên (sai ${SKIP_AFTER_CYCLE_LOSSES} tay liên tiếp → bỏ ${SKIP_SESSIONS} tay). Còn ${hyp.skipRemaining} phiên bỏ qua sau phiên này.`
+        reason: `Bỏ qua phiên: độ tin cậy ${analysis.confidence}% < ${MIN_CONFIDENCE}% (chờ cầu đẹp). Tín hiệu gốc: ${analysis.prediction} — ${analysis.bridgeLabel}.`
       };
       addObservation(hyp.pending, hyp.lastAnalysis);
     } else {
-      // Y hệt HTML: APEX_CORE.analyze(sessions, playMode, lossStreak) với lossStreak lấy từ lịch sử đối soát.
-      analysis = APEX_CORE.analyze(sessions, PLAY_MODE, getLossStreak());
+      if (getLossStreak() === FLIP_AT_LOSS_STREAK) {
+        analysis = applyFlip(analysis);
+      }
 
       hyp.pending = {
         targetId: nextId,
@@ -845,7 +846,7 @@ function processNewSessions(sessionsIn) {
         tierName: analysis.tierName,
         bridge: analysis.bridgeLabel,
         gate: analysis.gate.label,
-        isCounter: analysis.isCounter,
+        flipped: Boolean(analysis.flipped),
         reason: analysis.reason,
         tiers: analysis.tiers.map(t => ({
           title: t.title,
@@ -855,7 +856,6 @@ function processNewSessions(sessionsIn) {
           active: t.active
         }))
       };
-      hyp.lastBacktest = APEX_CORE.runWalkForward(sessions, PLAY_MODE);
       addObservation(hyp.pending, analysis);
     }
     dirty = true;
@@ -1107,15 +1107,13 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 200, {
       success: true,
-      thuat_toan: 'APEX CORE v3.0 (Strict 3-Tier + Dual-Mode)',
-      che_do_choi: PLAY_MODE,
+      thuat_toan: 'APEX CORE v3.0 (Strict 3-Tier)',
+      quy_tac: `Sai ${FLIP_AT_LOSS_STREAK} tay liên tiếp → tay thứ 3 đảo ngược (chỉ tay 3). Chỉ dự đoán khi độ tin cậy ≥ ${MIN_CONFIDENCE}%.`,
       tong: hist.length,
       dung: wins,
       sai: losses,
       ty_le: hist.length ? `${((wins / hist.length) * 100).toFixed(1)}%` : '0.0%',
       chuoi_thua_hien_tai: getLossStreak(),
-      chuoi_thua_chu_ky: store.hyp.cycleLosses,
-      so_phien_bo_qua_con_lai: store.hyp.skipRemaining,
       backtest_walk_forward: store.hyp.lastBacktest
         ? {
             tong: store.hyp.lastBacktest.total,
