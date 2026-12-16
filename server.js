@@ -19,24 +19,23 @@ const RELAY_URLS = [
 ];
 const ADMIN = '@DENIUS09';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
-const ALGORITHM_VERSION = 17;
+const ALGORITHM_VERSION = 18;
 const MAX_SESSIONS = 200;
-// Độ tin cậy < 60% thì KHÔNG dự đoán; đúng 73% cũng KHÔNG dự đoán; còn lại dự đoán bình thường.
-const SKIP_BELOW_CONFIDENCE = 60;
-const SKIP_EXACT_CONFIDENCE = 73;
-// Quy tắc đảo: sai 2 tay liên tiếp (dự đoán bình thường) -> từ tay thứ 3 đảo ngược dự đoán,
-// giữ đảo cho tới khi một tay ĐẢO bị sai, rồi quay lại dự đoán bình thường.
-const REVERSE_AFTER_LOSSES = 2;
+// Cài đặt MẶC ĐỊNH của HTML GEMINI HYDROGEN (state.sniperMode = false, state.sniperThreshold = 72).
+// Không có nút bật/tắt, không có quy tắc nào khác.
+const SNIPER_MODE = false;
+const SNIPER_THRESHOLD = 72;
 
 let dirty = false;
 
 // =========================================================================
-// VẬT LÝ XÚC XẮC (SOVEREIGN v9.0, SKILL 4: 3-Dice Physics & Mean-Reversion).
-// ema / evalDicePhysics / clamp / toLabel / công thức conf chép NGUYÊN VĂN từ file HTML.
-// Mọi thuật toán khác (Kho Cầu, Bẻ Cầu, Markov, Tiền Cầu, APEX...) đã bỏ hoàn toàn.
+// GEMINI HYDROGEN — Bộ Não Phân Tích Cầu Chuẩn Hóa: chép NGUYÊN VĂN từ file HTML
+// (classifyBridge, evalBreakModule, evalMarkovModule, evalPhysicsModule, corePredict,
+// analyze với Tiền Cầu 2 Nhánh, runWalkForward). Không sửa chữ nào.
 // =========================================================================
-    const PHYSICS_CORE = (() => {
+    const GEMINI_HYDROGEN = (() => {
       const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const opp = (c) => (c === 'T' ? 'X' : 'T');
       const toLabel = (c) => (c === 'T' ? 'Tài' : 'Xỉu');
 
       function ema(arr, span) {
@@ -47,89 +46,684 @@ let dirty = false;
         return val;
       }
 
-      // SKILL 4: 3-Dice Physics & Mean-Reversion
-      function evalDicePhysics(sessions) {
+      // ------------------------------------------------------------------
+      // SECTION 10: CANONICAL 4-FIELD STRUCTURE & BLOCK PARSER
+      // ------------------------------------------------------------------
+      function parseBlocks(seq) {
+        const clean = String(seq || '').toUpperCase().replace(/[^TX]/g, '');
+        const blocks = [];
+        for (let i = 0; i < clean.length; i++) {
+          const ch = clean[i];
+          if (!blocks.length || blocks[blocks.length - 1].dir !== ch) {
+            blocks.push({ dir: ch, len: 1 });
+          } else {
+            blocks[blocks.length - 1].len++;
+          }
+        }
+        return {
+          raw: clean,
+          blocks,
+          blockLens: blocks.map(b => b.len),
+          blocksStr: blocks.map(b => b.len).join('-'),
+          startDir: blocks.length ? blocks[0].dir : '-',
+          lastDir: blocks.length ? blocks[blocks.length - 1].dir : '-',
+          lastLen: blocks.length ? blocks[blocks.length - 1].len : 0
+        };
+      }
+
+      function arraysEqual(a, b) {
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+        return true;
+      }
+
+      function invertTX(s) {
+        return s.split('').map(c => (c === 'T' ? 'X' : 'T')).join('');
+      }
+
+      // ------------------------------------------------------------------
+      // SECTIONS 1-10: UNIFIED CANONICAL CLASSIFIER (SINGLE PRIMARY LABEL)
+      // ------------------------------------------------------------------
+      function classifyBridge(seq) {
+        const parsed = parseBlocks(seq);
+        const { raw, blocks, blockLens, blocksStr, startDir, lastDir, lastLen } = parsed;
+        const n = raw.length;
+        const m = blockLens.length;
+        const subFeatures = [];
+
+        if (n < 3) {
+          return {
+            ...parsed,
+            label: 'INSUFFICIENT',
+            confirmed: false,
+            nextDir: null,
+            strength: 0,
+            detail: 'Chưa đủ dữ liệu (<3 phiên)',
+            subFeatures: ['Chưa đủ dữ liệu']
+          };
+        }
+
+        // Helper: alternating tail length (1-1)
+        let altLen = 1;
+        for (let i = n - 1; i > 0; i--) {
+          if (raw[i] !== raw[i - 1]) altLen++;
+          else break;
+        }
+
+        // Collect secondary structural traits without duplicating primary label
+        if (m >= 2 && blockLens[m - 1] >= 3 && blockLens[m - 2] >= 3) {
+          subFeatures.push(`Bệt nối bệt (${blockLens[m - 2]}-${blockLens[m - 1]})`);
+        }
+        if (m >= 3 && blockLens[m - 1] >= 2 && blockLens[m - 2] === 1 && blockLens[m - 3] >= 3) {
+          subFeatures.push(`Bệt đứt (${blockLens[m - 3]}-1-${blockLens[m - 1]})`);
+        }
+
+        // 1. CHECK BREAK / REVERSAL AT TAIL (Section 6)
+        // Reversal after long bet (e.g. TTTT-X or TTT-X)
+        if (lastLen === 1 && m >= 2 && blockLens[m - 2] >= 3) {
+          const prevBet = blockLens[m - 2];
+          subFeatures.push(prevBet >= 5 ? `Đảo chiều sau bệt dài (${prevBet}→1)` : `Đảo chiều sau bệt (${prevBet}→1)`);
+          // Check if it was a break of 2-2 or 3-3 or phase change
+          if (m >= 4 && blockLens[m - 3] === 1 && blockLens[m - 4] === 1) {
+            subFeatures.push('Chuyển bệt sang đảo / đổi pha');
+          }
+          return {
+            ...parsed,
+            label: 'REVERSAL',
+            confirmed: false,
+            nextDir: lastDir, // Do not blindly assume return to old bet
+            strength: prevBet >= 5 ? 0.62 : 0.56,
+            detail: `Đảo chiều sau bệt ${prevBet} (${blocks[m - 2].dir}→${lastDir})`,
+            subFeatures
+          };
+        }
+
+        // Break of uniform 2-2, 3-3, or Ping-Pong (e.g. TXTX-TT, TT-XX-TTT, TTT-XXX-TT)
+        if (m >= 5) {
+          const prev3 = blockLens.slice(m - 4, m - 1);
+          if (prev3.every(v => v === 1) && lastLen === 2) {
+            subFeatures.push('Gãy ping-pong (1-1-1→2)');
+            return {
+              ...parsed,
+              label: 'BREAK',
+              confirmed: false,
+              nextDir: null,
+              strength: 0.45,
+              detail: 'Gãy nhịp PINGPONG_1_1 thành khối 2',
+              subFeatures
+            };
+          }
+        }
+        if (m >= 4 && blockLens[m - 2] === 2 && blockLens[m - 3] === 2 && lastLen >= 3) {
+          subFeatures.push(`Gãy nhịp 2-2 (2-2→${lastLen})`);
+          return {
+            ...parsed,
+            label: 'BREAK',
+            confirmed: false,
+            nextDir: null,
+            strength: 0.48,
+            detail: `Gãy nhịp BLOCK_2_2 (lên ${lastLen})`,
+            subFeatures
+          };
+        }
+        if (m >= 4 && blockLens[m - 2] === 3 && blockLens[m - 3] === 3 && lastLen >= 4) {
+          subFeatures.push(`Gãy nhịp 3-3 (3-3→${lastLen})`);
+          return {
+            ...parsed,
+            label: 'BREAK',
+            confirmed: false,
+            nextDir: null,
+            strength: 0.48,
+            detail: `Gãy nhịp BLOCK_3_3 (lên ${lastLen})`,
+            subFeatures
+          };
+        }
+
+        // 2. CHECK BET_T / BET_X (Section 1: Bệt dài >= 4, or Bệt ngắn >= 2 if dominant)
+        if (lastLen >= 4) {
+          const label = lastDir === 'T' ? 'BET_T' : 'BET_X';
+          subFeatures.push(lastLen >= 6 ? `Bệt dài (${lastLen})` : `Bệt trung (${lastLen})`);
+          return {
+            ...parsed,
+            label,
+            confirmed: true,
+            nextDir: lastDir,
+            strength: clamp(0.68 + (lastLen - 4) * 0.05, 0.68, 0.88),
+            detail: `${label} độ dài ${lastLen}`,
+            subFeatures
+          };
+        }
+
+        // 3. CHECK PINGPONG_1_1 (Section 2: Alternating 1-1, normalized single name)
+        if (altLen >= 3) {
+          const confirmed = altLen >= 4;
+          if (altLen >= 5) subFeatures.push(`Ping-pong dài (${altLen})`);
+          else if (altLen === 3) subFeatures.push('Ping-pong ngắn (3)');
+          // Check Ping-pong tái lập (interrupted once before)
+          if (m >= altLen + 2 && blockLens[m - altLen - 1] === 2 && blockLens[m - altLen - 2] === 1) {
+            subFeatures.push('Ping-pong tái lập');
+          }
+          // Check Phase change from Bet/2-2 to 1-1
+          if (m >= altLen + 1 && blockLens[m - altLen - 1] >= 2) {
+            subFeatures.push(`Chuyển từ khối ${blockLens[m - altLen - 1]} sang 1-1`);
+          }
+          return {
+            ...parsed,
+            label: 'PINGPONG_1_1',
+            confirmed,
+            nextDir: opp(lastDir),
+            strength: confirmed ? clamp(0.72 + (altLen - 4) * 0.04, 0.72, 0.88) : 0.62,
+            detail: `PINGPONG_1_1 (${altLen} nhịp ${confirmed ? 'đã xác nhận' : 'đang hình thành'})`,
+            subFeatures
+          };
+        }
+
+        // 4. CHECK UNIFORM BLOCK_N_N (Section 3: 2-2, 3-3, 4-4, 5-5, 6-6+)
+        for (let k = 2; k <= 6; k++) {
+          // Case A: completed k-blocks at tail (e.g. ...-k-k)
+          if (m >= 3 && blockLens[m - 1] === k && blockLens[m - 2] === k) {
+            let count = 2;
+            for (let j = m - 3; j >= 0 && blockLens[j] === k; j--) count++;
+            const confirmed = count >= 3 || (count === 2 && m >= 3 && blockLens[m - 3] === k - 1);
+            subFeatures.push(count >= 3 ? `Nhịp khối đều ${k}-${k} (${count} khối)` : `Nhịp khối ${k}-${k} đang hình thành`);
+            return {
+              ...parsed,
+              label: `BLOCK_${k}_${k}`,
+              confirmed: count >= 3,
+              nextDir: opp(lastDir),
+              strength: count >= 3 ? 0.82 : 0.68,
+              detail: `BLOCK_${k}_${k} (${count} khối đều)`,
+              subFeatures
+            };
+          }
+          // Case B: forming block inside active k-k cycle (e.g. ...-k-k-x where 1 <= x < k)
+          if (m >= 3 && lastLen < k && blockLens[m - 2] === k && blockLens[m - 3] === k) {
+            let count = 2;
+            for (let j = m - 4; j >= 0 && blockLens[j] === k; j--) count++;
+            subFeatures.push(`Đang nối khối ${k}-${k} (tay ${lastLen}/${k})`);
+            return {
+              ...parsed,
+              label: `BLOCK_${k}_${k}`,
+              confirmed: count >= 2,
+              nextDir: lastDir,
+              strength: count >= 3 ? 0.80 : 0.70,
+              detail: `BLOCK_${k}_${k} (đang đi tay ${lastLen}/${k})`,
+              subFeatures
+            };
+          }
+        }
+
+        // 5. CHECK STAIRS_UP / STAIRS_DOWN (Section 7)
+        if (m >= 3) {
+          const tail3 = blockLens.slice(-3);
+          const tail4 = m >= 4 ? blockLens.slice(-4) : null;
+          // Monotonic Up: 1-2-3 or 1-2-3-4
+          if (tail4 && tail4[0] < tail4[1] && tail4[1] < tail4[2] && tail4[2] < tail4[3]) {
+            subFeatures.push(`Tăng đều ${tail4.join('-')}`);
+            return {
+              ...parsed,
+              label: 'STAIRS_UP',
+              confirmed: true,
+              nextDir: opp(lastDir), // Expect next block or step
+              strength: 0.72,
+              detail: `STAIRS_UP (${tail4.join('-')})`,
+              subFeatures
+            };
+          }
+          if (tail3[0] + 1 === tail3[1] && tail3[1] + 1 === tail3[2]) {
+            subFeatures.push(`Tăng dần ${tail3.join('-')}`);
+            return {
+              ...parsed,
+              label: 'STAIRS_UP',
+              confirmed: false,
+              nextDir: opp(lastDir),
+              strength: 0.64,
+              detail: `STAIRS_UP (${tail3.join('-')})`,
+              subFeatures
+            };
+          }
+          // Monotonic Down: 4-3-2-1 or 3-2-1
+          if (tail4 && tail4[0] > tail4[1] && tail4[1] > tail4[2] && tail4[2] > tail4[3]) {
+            subFeatures.push(`Giảm đều ${tail4.join('-')}`);
+            return {
+              ...parsed,
+              label: 'STAIRS_DOWN',
+              confirmed: true,
+              nextDir: opp(lastDir),
+              strength: 0.72,
+              detail: `STAIRS_DOWN (${tail4.join('-')})`,
+              subFeatures
+            };
+          }
+          if (tail3[0] - 1 === tail3[1] && tail3[1] - 1 === tail3[2] && tail3[2] >= 1) {
+            subFeatures.push(`Giảm dần ${tail3.join('-')}`);
+            return {
+              ...parsed,
+              label: 'STAIRS_DOWN',
+              confirmed: false,
+              nextDir: opp(lastDir),
+              strength: 0.64,
+              detail: `STAIRS_DOWN (${tail3.join('-')})`,
+              subFeatures
+            };
+          }
+        }
+
+        // 6. CHECK BLOCK_PATTERN (Section 4: Mixed repeating block lengths e.g. 1-2, 2-1, 1-3, 2-3, 1-2-3, 1-1-2)
+        for (let p = 2; p <= 4; p++) {
+          if (m >= p * 2) {
+            const c1 = blockLens.slice(m - p * 2, m - p);
+            const c2 = blockLens.slice(m - p);
+            if (arraysEqual(c1, c2) && new Set(c2).size > 1) {
+              const baseCycle = c2.join('-');
+              subFeatures.push(`Chu kỳ khối ${baseCycle} (đã xác nhận ≥ 2 vòng)`);
+              return {
+                ...parsed,
+                label: 'BLOCK_PATTERN',
+                confirmed: true,
+                nextDir: opp(lastDir),
+                strength: 0.78,
+                detail: `BLOCK_PATTERN chu kỳ ${baseCycle}`,
+                subFeatures
+              };
+            }
+          }
+          // Forming partial match in last block
+          if (m >= p * 2 && lastLen < blockLens[m - p - 1]) {
+            const c1 = blockLens.slice(m - p * 2, m - p);
+            const c2Prefix = blockLens.slice(m - p, m - 1);
+            if (arraysEqual(c1.slice(0, p - 1), c2Prefix) && new Set(c1).size > 1) {
+              subFeatures.push(`Đang đi nhịp ${c1.join('-')} (tay ${lastLen}/${c1[p - 1]})`);
+              return {
+                ...parsed,
+                label: 'BLOCK_PATTERN',
+                confirmed: true,
+                nextDir: lastDir,
+                strength: 0.75,
+                detail: `BLOCK_PATTERN ${c1.join('-')} (đang nối)`,
+                subFeatures
+              };
+            }
+          }
+        }
+
+        // 7. CHECK REPEAT_N (Section 5: Exact character sequence repetition N=2..5)
+        for (let pLen = 2; pLen <= 5; pLen++) {
+          if (n >= pLen * 2) {
+            const s1 = raw.slice(n - pLen * 2, n - pLen);
+            const s2 = raw.slice(n - pLen);
+            if (s1 === s2 && new Set(s2).size === 2) {
+              subFeatures.push(`Lặp bộ ${pLen} (${s2})`);
+              return {
+                ...parsed,
+                label: `REPEAT_${pLen}`,
+                confirmed: true,
+                nextDir: s2[0],
+                strength: 0.74,
+                detail: `REPEAT_${pLen} mẫu ${s2}`,
+                subFeatures
+              };
+            }
+          }
+        }
+
+        // 8. CHECK MIRROR (Section 8: Palindrome & Inverted T/X Mirror)
+        if (n >= 6) {
+          const s6 = raw.slice(-6);
+          const s4 = raw.slice(-4);
+          if (s6 === s6.split('').reverse().join('') && new Set(s6).size === 2) {
+            subFeatures.push(`Đối xứng thuận-nghịch (${s6})`);
+            return {
+              ...parsed,
+              label: 'MIRROR',
+              confirmed: true,
+              nextDir: opp(lastDir),
+              strength: 0.68,
+              detail: `MIRROR đối xứng ${s6}`,
+              subFeatures
+            };
+          }
+          if (n >= 8) {
+            const half1 = raw.slice(-8, -4);
+            const half2 = raw.slice(-4);
+            if (invertTX(half1) === half2 && new Set(half1).size === 2) {
+              subFeatures.push(`Soi gương đảo phía (${half1}↔${half2})`);
+              return {
+                ...parsed,
+                label: 'MIRROR',
+                confirmed: true,
+                nextDir: opp(half1[0]),
+                strength: 0.69,
+                detail: `MIRROR soi gương ${half1}↔${half2}`,
+                subFeatures
+              };
+            }
+          }
+          if (s4 === s4.split('').reverse().join('') && new Set(s4).size === 2) {
+            subFeatures.push(`Đối xứng ngắn (${s4})`);
+          }
+        }
+
+        // 9. CHECK PHASE_CHANGE (Section 9: Recent shift between blocks >=3 and 1-1 / 2-2)
+        if (m >= 5) {
+          const oldAvg = (blockLens[m - 5] + blockLens[m - 4]) / 2;
+          const newAvg = (blockLens[m - 2] + blockLens[m - 1]) / 2;
+          if (Math.abs(oldAvg - newAvg) >= 1.5) {
+            subFeatures.push(`Chuyển pha (${oldAvg.toFixed(1)} → ${newAvg.toFixed(1)})`);
+            return {
+              ...parsed,
+              label: 'PHASE_CHANGE',
+              confirmed: false,
+              nextDir: null,
+              strength: 0.50,
+              detail: 'PHASE_CHANGE (đang chuyển nhịp mới)',
+              subFeatures
+            };
+          }
+        }
+
+        // 10. SHORT BET (2-3) if clean tail, else NOISE / CHAOTIC
+        if (lastLen === 2 || lastLen === 3) {
+          const label = lastDir === 'T' ? 'BET_T' : 'BET_X';
+          subFeatures.push(`Bệt ngắn (${lastLen})`);
+          return {
+            ...parsed,
+            label,
+            confirmed: false,
+            nextDir: lastDir,
+            strength: lastLen === 3 ? 0.64 : 0.56,
+            detail: `${label} ngắn (${lastLen})`,
+            subFeatures
+          };
+        }
+
+        // Check noise vs chaotic
+        const distinctLens = new Set(blockLens.slice(-5)).size;
+        if (distinctLens >= 4) {
+          subFeatures.push('Đa nhịp / Biến động mạnh');
+          return {
+            ...parsed,
+            label: 'CHAOTIC',
+            confirmed: false,
+            nextDir: null,
+            strength: 0.30,
+            detail: 'CHAOTIC (chưa có cấu trúc ổn định)',
+            subFeatures
+          };
+        }
+
+        subFeatures.push('Nhiễu nhịp nhẹ');
+        return {
+          ...parsed,
+          label: 'NOISE',
+          confirmed: false,
+          nextDir: null,
+          strength: 0.42,
+          detail: 'NOISE (nhiễu đơn / chưa định hình)',
+          subFeatures
+        };
+      }
+
+      // ------------------------------------------------------------------
+      // MODULE 2: SMART BREAK DETECTOR (BẺ CẦU ĐÚNG LÚC)
+      // ------------------------------------------------------------------
+      function evalBreakModule(seq, sessions, canon) {
+        const n = seq.length;
+        if (n < 4) return { score: 0, shouldBreak: false, note: 'Chưa đủ dữ liệu bẻ cầu' };
+        const last = seq[n - 1];
+        const d = last === 'T' ? 1 : -1;
+        const lastSess = sessions[sessions.length - 1];
+        const run = canon.lastLen;
+
+        // Empirical break-rate on THIS table at exact run length
+        let cont = 0.5, brk = 0.5, r = 1;
+        for (let i = 1; i < n - 1; i++) {
+          if (seq[i] === seq[i - 1]) r++;
+          else r = 1;
+          if (r === run) {
+            if (seq[i + 1] === seq[i]) cont += 1;
+            else brk += 1;
+          }
+        }
+        const pBreak = brk / (cont + brk);
+
+        // Extreme dice / triple dice (Bão)
+        const isTriple = Array.isArray(lastSess.dice) && lastSess.dice.length === 3 &&
+          lastSess.dice[0] === lastSess.dice[1] && lastSess.dice[1] === lastSess.dice[2];
+        if (isTriple) {
+          return {
+            score: -d * 0.82,
+            shouldBreak: true,
+            note: `Nổ bão ${lastSess.dice.join('-')} → Bẻ ngược ${toLabel(opp(last))}`
+          };
+        }
+
+        if (lastSess.sum >= 16 || lastSess.sum <= 5) {
+          return {
+            score: lastSess.sum >= 16 ? -0.78 : 0.78,
+            shouldBreak: true,
+            note: `Tổng cực trị ${lastSess.sum}đ → Tín hiệu bẻ chiều`
+          };
+        }
+
+        if (run >= 6 || (run >= 4 && pBreak >= 0.66)) {
+          return {
+            score: -d * clamp(0.66 + (run - 4) * 0.08, 0.66, 0.92),
+            shouldBreak: true,
+            note: `Bẻ bệt ${run} (bàn gãy ${(pBreak * 100).toFixed(0)}%) → ${toLabel(opp(last))}`
+          };
+        }
+
+        if (run === 2 && pBreak >= 0.64 && canon.label !== 'BLOCK_2_2') {
+          return {
+            score: -d * 0.56,
+            shouldBreak: true,
+            note: `Bẻ đôi ${last}${last} (tỷ lệ gãy ${(pBreak * 100).toFixed(0)}%)`
+          };
+        }
+
+        return {
+          score: d * (0.5 - pBreak) * 1.0,
+          shouldBreak: false,
+          note: `Tỷ lệ gãy tại tay ${run}: ${(pBreak * 100).toFixed(0)}%`
+        };
+      }
+
+      // ------------------------------------------------------------------
+      // MODULE 3: MULTI-ORDER MARKOV (k = 1..5)
+      // ------------------------------------------------------------------
+      function evalMarkovModule(seq) {
+        const n = seq.length;
+        if (n < 4) return { score: 0, note: 'Thiếu mẫu Markov' };
+        let wSum = 0, wTot = 0, bestK = 1, bestP = 0.5;
+        for (let k = 1; k <= 5; k++) {
+          if (n <= k + 1) continue;
+          const suf = seq.slice(n - k);
+          let tW = 0.5, xW = 0.5, hits = 0;
+          for (let i = 0; i < n - k; i++) {
+            if (seq.slice(i, i + k) === suf) {
+              const decay = Math.pow(0.91, n - k - 1 - i);
+              if (seq[i + k] === 'T') tW += decay;
+              else xW += decay;
+              hits++;
+            }
+          }
+          const pT = tW / (tW + xW);
+          const w = k * (hits >= 2 ? 1.45 : 0.65);
+          wSum += (pT - 0.5) * 2 * w;
+          wTot += w;
+          if (hits >= 2 && k >= bestK) { bestK = k; bestP = pT; }
+        }
+        const score = wTot > 0 ? clamp(wSum / wTot, -1, 1) : 0;
+        return {
+          score,
+          note: `Markov bậc ${bestK}: ${(Math.max(bestP, 1 - bestP) * 100).toFixed(0)}% → ${score >= 0 ? 'Tài' : 'Xỉu'}`
+        };
+      }
+
+      // ------------------------------------------------------------------
+      // MODULE 4: 3-DICE PHYSICS & MEAN-REVERSION
+      // ------------------------------------------------------------------
+      function evalPhysicsModule(sessions) {
         const n = sessions.length;
         if (n < 4) return { score: 0, note: 'Thiếu dữ liệu xúc xắc' };
-        const last = sessions[n - 1];
         const sums = sessions.map(s => s.sum);
         const ema3 = ema(sums.slice(-10), 3);
         const ema10 = ema(sums.slice(-20), 10);
-
-        if (Array.isArray(last.dice) && last.dice.length === 3 && last.dice[0] === last.dice[1] && last.dice[1] === last.dice[2]) {
-          return { score: last.result === 'Tài' ? -0.82 : 0.82, note: `Nổ bão ${last.dice.join('-')} → Hồi ngược` };
-        }
         const t10 = sessions.slice(-10).filter(s => s.result === 'Tài').length;
         const skew = (5 - t10) / 5;
-        const emaBias = clamp((10.5 - ema3) / 4.0 + (ema10 - ema3) * 0.14, -0.75, 0.75);
-        const score = clamp(emaBias * 0.58 + skew * 0.42, -0.88, 0.88);
+        const emaBias = clamp((10.5 - ema3) / 4.2 + (ema10 - ema3) * 0.14, -0.75, 0.75);
+        const score = clamp(emaBias * 0.58 + skew * 0.42, -0.86, 0.86);
         return { score, note: `EMA3 ${ema3.toFixed(1)}đ • Lệch 10P: ${t10}T-${10 - t10}X` };
       }
 
-      // corePredict của HTML — chỉ còn kỹ năng Vật Lý Xúc Xắc (net = điểm vật lý, trọng số 1.0).
-      // Công thức predChar / agree / conf chép nguyên văn từ HTML.
+      // ------------------------------------------------------------------
+      // CORE DECISION ENGINE (THEO / BẺ / CHUYỂN / ĐIỂM DỪNG)
+      // ------------------------------------------------------------------
       function corePredict(sessions) {
-        const phy = evalDicePhysics(sessions);
-        const net = phy.score;
+        const seq = sessions.map(s => (s.result === 'Tài' ? 'T' : 'X')).join('');
+        const canon = classifyBridge(seq);
+        const brk = evalBreakModule(seq, sessions, canon);
+        const mkv = evalMarkovModule(seq);
+        const phy = evalPhysicsModule(sessions);
+
+        // Canonical Bridge Score
+        let canonScore = 0;
+        if (canon.nextDir) {
+          canonScore = (canon.nextDir === 'T' ? 1 : -1) * canon.strength;
+        }
+
+        // Intelligent Posture Selection
+        let actionMode = 'THEO CẦU';
+        let net = 0;
+
+        if (canon.label === 'CHAOTIC' || canon.label === 'INSUFFICIENT') {
+          actionMode = 'ĐIỂM DỪNG';
+          net = mkv.score * 0.45 + phy.score * 0.35 + brk.score * 0.20;
+        } else if (brk.shouldBreak) {
+          actionMode = 'BẺ CẦU';
+          net = brk.score * 0.50 + mkv.score * 0.25 + phy.score * 0.25;
+        } else if (canon.label === 'PHASE_CHANGE' || canon.label === 'BREAK' || canon.label === 'REVERSAL' || canon.label === 'NOISE') {
+          actionMode = 'CHUYỂN CẦU';
+          net = canonScore * 0.22 + mkv.score * 0.42 + phy.score * 0.22 + brk.score * 0.14;
+        } else {
+          actionMode = 'THEO CẦU';
+          const cWeight = canon.confirmed ? 0.52 : 0.34;
+          const rem = 1 - cWeight;
+          net = canonScore * cWeight + mkv.score * (rem * 0.45) + brk.score * (rem * 0.30) + phy.score * (rem * 0.25);
+        }
 
         const predChar = net >= 0 ? 'T' : 'X';
         const predLabel = toLabel(predChar);
-        const skills = [
+
+        const modules = [
+          { name: 'Cầu Chuẩn Hóa', score: canonScore, note: canon.detail },
+          { name: 'Bẻ Cầu Đúng Lúc', score: brk.score, note: brk.note },
+          { name: 'Markov k=1..5', score: mkv.score, note: mkv.note },
           { name: 'Vật Lý Xúc Xắc', score: phy.score, note: phy.note }
         ];
-        const agree = skills.filter(s => Math.abs(s.score) >= 0.14 && ((s.score >= 0) === (net >= 0))).length;
-        const conf = Math.round(clamp(54 + Math.abs(net) * 44 + (agree >= 3 ? 5 : 0), 54, 92));
 
-        return { predLabel, conf, net, agree, skills };
+        const agree = modules.filter(m => Math.abs(m.score) >= 0.14 && ((m.score >= 0) === (net >= 0))).length;
+        let baseConf = 53 + Math.abs(net) * 44 + (canon.confirmed ? 4 : 0) + (agree >= 3 ? 4 : 0);
+        if (actionMode === 'ĐIỂM DỪNG') baseConf = Math.min(baseConf, 63);
+        const conf = Math.round(clamp(baseConf, 52, 92));
+
+        return { predLabel, conf, net, agree, actionMode, canon, brk, mkv, phy, modules };
       }
 
-      // Bỏ qua phiên (isSkip) khi conf < skipBelow hoặc conf đúng bằng skipExact.
-      function analyze(sessions, skipBelow, skipExact) {
+      function analyze(sessions, _unused, sniperMode, threshold) {
         const cur = corePredict(sessions);
-        const isSkip = cur.conf < skipBelow || cur.conf === skipExact;
+
+        // Smart Stop Rule: Stop on CHAOTIC/INSUFFICIENT when sniperMode is ON, or when conf < threshold
+        const smartStopTriggered =
+          (cur.actionMode === 'ĐIỂM DỪNG' && cur.conf < 65) ||
+          (sniperMode && cur.conf < threshold);
+
+        const isSkip = smartStopTriggered;
         const probTaiPct = cur.predLabel === 'Tài' ? cur.conf : 100 - cur.conf;
         const probXiuPct = 100 - probTaiPct;
 
-        let gate = { label: `ĐỒNG THUẬN ${cur.agree}/1 KỸ NĂNG`, skip: false };
-        if (isSkip) gate = { label: 'CHỜ CẦU ĐẸP (BỎ QUA)', skip: true };
-        else if (cur.conf >= 78) gate = { label: 'TAY CHUẨN VIP', skip: false };
-        else if (cur.conf < 68) gate = { label: 'THAM KHẢO', skip: false };
+        // 2-Branch Pre-Bridge Foresight
+        const nextId = sessions[sessions.length - 1].id + 1;
+        const branchTai = corePredict([...sessions, { id: nextId, dice: [4, 4, 4], sum: 12, result: 'Tài' }]);
+        const branchXiu = corePredict([...sessions, { id: nextId, dice: [3, 3, 3], sum: 9, result: 'Xỉu' }]);
 
-        const topNote = cur.skills[0].note;
-        const bridgeLabel = isSkip ? 'CHỜ CẦU ĐẸP' : topNote.toUpperCase();
+        const foresight = [
+          {
+            ifOutcome: 'TÀI',
+            nextPred: branchTai.predLabel,
+            conf: branchTai.conf,
+            bridge: `${branchTai.canon.label} • ${branchTai.actionMode}`
+          },
+          {
+            ifOutcome: 'XỈU',
+            nextPred: branchXiu.predLabel,
+            conf: branchXiu.conf,
+            bridge: `${branchXiu.canon.label} • ${branchXiu.actionMode}`
+          }
+        ];
+
+        let gate = {
+          label: `${cur.actionMode} • ${cur.agree}/4 TẦNG`,
+          cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
+          skip: false
+        };
+        if (isSkip) {
+          gate = { label: 'ĐIỂM DỪNG THÔNG MINH (CHỜ CẦU)', cls: 'bg-slate-800 text-slate-300 border-slate-700', skip: true };
+        } else if (cur.actionMode === 'BẺ CẦU') {
+          gate = { label: 'BẺ CẦU ĐÚNG LÚC', cls: 'bg-rose-500/20 text-rose-300 border-rose-400/40', skip: false };
+        } else if (cur.actionMode === 'CHUYỂN CẦU') {
+          gate = { label: 'CHUYỂN CẦU ĐÚNG LÚC', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40', skip: false };
+        } else if (cur.conf >= 78) {
+          gate = { label: 'THEO CẦU CHUẨN VIP', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/40', skip: false };
+        }
+
+        const bridgeLabel = isSkip ? 'ĐIỂM DỪNG' : cur.canon.label;
         const reason = isSkip
-          ? `Độ tin cậy ${cur.conf}% ${cur.conf < skipBelow ? `dưới ${skipBelow}%` : `đúng ${skipExact}%`} → không dự đoán. Tạm đứng ngoài — ${topNote}.`
-          : `${topNote} → Chốt ${cur.predLabel} (${cur.conf}%).`;
+          ? `Tín hiệu ${cur.canon.label} (${cur.conf}%) chưa đạt ngưỡng an toàn — kích hoạt Điểm Dừng Thông Minh để bảo toàn vốn.`
+          : `[${cur.actionMode}] ${cur.canon.detail} • ${cur.brk.note} • ${cur.mkv.note} → Chốt ${cur.predLabel} (${cur.conf}%).`;
 
-        const skillCards = cur.skills.map(s => ({
-          title: s.name,
-          status: Math.abs(s.score) < 0.1 ? 'Chờ' : (s.score >= 0 ? 'Tài' : 'Xỉu'),
-          conf: Math.round(50 + Math.abs(s.score) * 44),
-          note: s.note,
-          active: Math.abs(s.score) >= 0.22
-        }));
+        const skillCards = [
+          ...cur.modules.map(m => ({
+            title: m.name,
+            status: Math.abs(m.score) < 0.10 ? 'Chờ' : (m.score >= 0 ? 'Tài' : 'Xỉu'),
+            conf: Math.round(50 + Math.abs(m.score) * 44),
+            note: m.note,
+            active: Math.abs(m.score) >= 0.20
+          })),
+          {
+            title: 'Tiền Cầu 2 Nhánh',
+            status: branchTai.predLabel === branchXiu.predLabel ? branchTai.predLabel : 'Phân nhánh',
+            conf: Math.max(branchTai.conf, branchXiu.conf),
+            note: `Nếu T→${branchTai.predLabel} (${branchTai.conf}%) | Nếu X→${branchXiu.predLabel} (${branchXiu.conf}%)`,
+            active: true
+          }
+        ];
 
         return {
           prediction: cur.predLabel,
           confidence: cur.conf,
           probTaiPct,
           probXiuPct,
-          tierName: `${cur.agree}/1 Kỹ năng`,
+          actionMode: cur.actionMode,
+          tierName: `${cur.agree}/4 Tầng + Tiền cầu`,
           bridgeLabel,
           gate,
           isSkip,
+          isBreakAlert: cur.actionMode === 'BẺ CẦU' || cur.actionMode === 'CHUYỂN CẦU',
           reason,
-          skillCards
+          canon: cur.canon,
+          skillCards,
+          foresight
         };
       }
 
-      // runWalkForward của HTML — chép nguyên cấu trúc, chỉ đổi điều kiện bỏ qua theo %.
-      function runWalkForward(sessions, skipBelow, skipExact) {
+      function runWalkForward(sessions, sniperMode, threshold) {
         if (sessions.length < 10) return { total: 0, wins: 0, rate: 0, maxLoss: 0, skipped: 0 };
         let wins = 0, total = 0, skipped = 0, curLoss = 0, maxLoss = 0;
         const startIdx = Math.min(6, Math.floor(sessions.length / 2));
         for (let i = startIdx; i < sessions.length; i++) {
-          const pred = analyze(sessions.slice(0, i), skipBelow, skipExact);
+          const pred = analyze(sessions.slice(0, i), false, sniperMode, threshold);
           if (pred.isSkip) { skipped++; continue; }
           total++;
           if (pred.prediction === sessions[i].result) {
@@ -277,9 +871,7 @@ function freshHyp() {
     history: [],
     lastBacktest: null,
     pending: null,
-    lastAnalysis: null,
-    reverseMode: false,
-    normalLosses: 0
+    lastAnalysis: null
   };
 }
 
@@ -298,11 +890,7 @@ function normalizeHyp(value) {
       : null,
     lastAnalysis: value.lastAnalysis && typeof value.lastAnalysis === 'object'
       ? value.lastAnalysis
-      : null,
-    reverseMode: Boolean(value.reverseMode),
-    normalLosses: Number.isSafeInteger(Number(value.normalLosses))
-      ? Math.max(0, Number(value.normalLosses))
-      : 0
+      : null
   };
 }
 
@@ -635,24 +1223,9 @@ function settleObservation(sessionId, settled) {
   return true;
 }
 
-// Đảo ngược dự đoán (giữ nguyên độ tin cậy của tín hiệu gốc).
-function applyReverse(analysis) {
-  const reversedPrediction = analysis.prediction === 'Tài' ? 'Xỉu' : 'Tài';
-
-  return {
-    ...analysis,
-    prediction: reversedPrediction,
-    probTaiPct: analysis.probXiuPct,
-    probXiuPct: analysis.probTaiPct,
-    reversed: true,
-    bridgeLabel: `ĐẢO · ${analysis.bridgeLabel}`,
-    reason: `[ĐẢO NGƯỢC] Sai ${REVERSE_AFTER_LOSSES} tay liên tiếp → đảo ${analysis.prediction} thành ${reversedPrediction}. (${analysis.reason})`
-  };
-}
-
 // =========================================================================
-// processNewSessions của HTML — cùng thứ tự: chốt phiên chờ (ghi lịch sử đối soát),
-// phân tích bằng Vật Lý Xúc Xắc, rồi tạo dự đoán cho phiên kế tiếp.
+// processNewSessions của HTML — cùng thứ tự: chốt phiên chờ (ghi lịch sử đối soát, bỏ qua phiên
+// isSkip), phân tích GEMINI HYDROGEN, tạo dự đoán cho phiên kế tiếp, chạy walk-forward.
 // =========================================================================
 function processNewSessions(sessionsIn) {
   if (!sessionsIn || !sessionsIn.length) return null;
@@ -662,106 +1235,68 @@ function processNewSessions(sessionsIn) {
   const latest = sessions[sessions.length - 1];
   const pending = hyp.pending;
 
-  // Settle pending prediction if latest session matches or is newer
   if (pending && latest.id >= pending.targetId) {
-    const settled = sessions.find(s => s.id === pending.targetId) || latest;
-    const win = settled.result === pending.prediction;
     const hist = hyp.history;
 
-    // Phiên bỏ qua (dưới 60% hoặc đúng 73%): không tính thắng/thua.
-    if (!pending.skipped && !hist.some(h => h.phien === pending.targetId)) {
-      hist.unshift({
-        phien: pending.targetId,
-        prediction: pending.prediction,
-        confidence: pending.confidence,
-        bridge: pending.bridge,
-        actual: settled.result,
-        win,
-        reversed: Boolean(pending.reversed)
-      });
-      if (hist.length > 100) hist.length = 100;
+    if (!pending.skipped) {
+      const settled = sessions.find(s => s.id === pending.targetId) || latest;
+      const win = settled.result === pending.prediction;
 
-      if (pending.reversed) {
-        // Tay đảo bị sai -> quay lại dự đoán bình thường. Tay đảo đúng -> tiếp tục đảo.
-        if (!win) {
-          hyp.reverseMode = false;
-          hyp.normalLosses = 0;
-        }
-      } else if (win) {
-        hyp.normalLosses = 0;
-      } else {
-        hyp.normalLosses += 1;
-        if (hyp.normalLosses >= REVERSE_AFTER_LOSSES) {
-          hyp.reverseMode = true;
-          hyp.normalLosses = 0;
-        }
+      if (!hist.some(h => h.phien === pending.targetId)) {
+        hist.unshift({
+          phien: pending.targetId,
+          prediction: pending.prediction,
+          confidence: pending.confidence,
+          bridge: pending.bridge,
+          actual: settled.result,
+          win
+        });
+        if (hist.length > 100) hist.length = 100;
       }
     }
 
-    settleObservation(pending.targetId, settled);
+    settleObservation(pending.targetId, sessions.find(s => s.id === pending.targetId) || latest);
     hyp.pending = null;
     dirty = true;
   }
 
+  const analysis = GEMINI_HYDROGEN.analyze(sessions, false, SNIPER_MODE, SNIPER_THRESHOLD);
   const nextId = latest.id + 1;
-  let analysis = null;
 
   if (!hyp.pending || hyp.pending.targetId !== nextId) {
-    analysis = PHYSICS_CORE.analyze(sessions, SKIP_BELOW_CONFIDENCE, SKIP_EXACT_CONFIDENCE);
-    hyp.lastBacktest = PHYSICS_CORE.runWalkForward(sessions, SKIP_BELOW_CONFIDENCE, SKIP_EXACT_CONFIDENCE);
-
-    if (analysis.isSkip) {
-      // Dưới 60% hoặc đúng 73% -> không dự đoán, không tính thắng/thua.
-      hyp.pending = {
-        targetId: nextId,
-        prediction: null,
-        confidence: null,
-        skipped: true,
-        bridge: 'CHỜ CẦU ĐẸP'
-      };
-      hyp.lastAnalysis = {
-        targetId: nextId,
-        skipped: true,
-        prediction: null,
-        confidence: null,
-        reason: `${analysis.reason} Tín hiệu gốc: ${analysis.prediction}.`
-      };
-      addObservation(hyp.pending, hyp.lastAnalysis);
-    } else {
-      if (hyp.reverseMode) {
-        analysis = applyReverse(analysis);
-      }
-
-      hyp.pending = {
-        targetId: nextId,
-        prediction: analysis.prediction,
-        confidence: analysis.confidence,
-        bridge: analysis.bridgeLabel,
-        reversed: Boolean(analysis.reversed)
-      };
-      hyp.lastAnalysis = {
-        targetId: nextId,
-        prediction: analysis.prediction,
-        confidence: analysis.confidence,
-        probTaiPct: analysis.probTaiPct,
-        probXiuPct: analysis.probXiuPct,
-        tierName: analysis.tierName,
-        bridge: analysis.bridgeLabel,
-        gate: analysis.gate.label,
-        reversed: Boolean(analysis.reversed),
-        reason: analysis.reason,
-        skills: analysis.skillCards.map(t => ({
-          title: t.title,
-          status: t.status,
-          conf: t.conf,
-          note: t.note,
-          active: t.active
-        }))
-      };
-      addObservation(hyp.pending, analysis);
-    }
-    dirty = true;
+    hyp.pending = {
+      targetId: nextId,
+      prediction: analysis.prediction,
+      confidence: analysis.confidence,
+      bridge: `${analysis.canon.label} (${analysis.actionMode})`,
+      skipped: analysis.isSkip
+    };
+    hyp.lastAnalysis = {
+      targetId: nextId,
+      skipped: analysis.isSkip,
+      prediction: analysis.prediction,
+      confidence: analysis.confidence,
+      probTaiPct: analysis.probTaiPct,
+      probXiuPct: analysis.probXiuPct,
+      actionMode: analysis.actionMode,
+      tierName: analysis.tierName,
+      bridge: analysis.bridgeLabel,
+      gate: analysis.gate.label,
+      reason: analysis.reason,
+      skills: analysis.skillCards.map(t => ({
+        title: t.title,
+        status: t.status,
+        conf: t.conf,
+        note: t.note,
+        active: t.active
+      })),
+      foresight: analysis.foresight
+    };
+    addObservation(hyp.pending, analysis);
   }
+
+  hyp.lastBacktest = GEMINI_HYDROGEN.runWalkForward(sessions, SNIPER_MODE, SNIPER_THRESHOLD);
+  dirty = true;
 
   return analysis;
 }
@@ -921,7 +1456,7 @@ async function migrateAlgorithm() {
     return;
   }
 
-  // Vật Lý Xúc Xắc bắt đầu lại từ đầu: cất lịch sử cũ sang `legacy` (không hiển thị), xóa dữ liệu của máy cũ.
+  // GEMINI HYDROGEN bắt đầu lại từ đầu: cất lịch sử cũ sang `legacy` (không hiển thị), xóa dữ liệu của máy cũ.
   store.legacy = {
     version: store.algorithmVersion || null,
     savedAt: new Date().toISOString(),
@@ -947,7 +1482,7 @@ async function migrateAlgorithm() {
   await persistStore();
 
   console.log(
-    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: Vật Lý Xúc Xắc (SOVEREIGN v9.0). Dữ liệu cũ cất ở mục legacy.`
+    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: GEMINI HYDROGEN (Bộ Não Phân Tích Cầu Chuẩn Hóa). Dữ liệu cũ cất ở mục legacy.`
   );
 }
 
@@ -1009,15 +1544,12 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 200, {
       success: true,
-      thuat_toan: 'Vật Lý Xúc Xắc (SOVEREIGN v9.0)',
-      vung_du_doan: `Không dự đoán khi độ tin cậy dưới ${SKIP_BELOW_CONFIDENCE}% hoặc đúng ${SKIP_EXACT_CONFIDENCE}%; còn lại dự đoán bình thường`,
+      thuat_toan: 'GEMINI HYDROGEN — Bộ Não Phân Tích Cầu Chuẩn Hóa',
       tong: hist.length,
       dung: wins,
       sai: losses,
       ty_le: hist.length ? `${((wins / hist.length) * 100).toFixed(1)}%` : '0.0%',
       chuoi_thua_hien_tai: getLossStreak(),
-      che_do_hien_tai: store.hyp.reverseMode ? 'ĐẢO NGƯỢC' : 'BÌNH THƯỜNG',
-      quy_tac_dao: `Sai ${REVERSE_AFTER_LOSSES} tay liên tiếp → từ tay kế tiếp đảo ngược cho tới khi một tay đảo bị sai, rồi dự đoán bình thường lại`,
       backtest_walk_forward: store.hyp.lastBacktest
         ? {
             tong: store.hyp.lastBacktest.total,
@@ -1106,7 +1638,7 @@ async function main() {
   await syncOnce();
 
   console.log(
-    `Source polling interval: ${POLL_INTERVAL_MS}ms; Vật Lý Xúc Xắc v9.0; nguồn: history.list (dự phòng data.nextSession)`
+    `Source polling interval: ${POLL_INTERVAL_MS}ms; GEMINI HYDROGEN; nguồn: history.list (dự phòng data.nextSession)`
   );
 
   setInterval(syncOnce, POLL_INTERVAL_MS).unref();
