@@ -21,9 +21,12 @@ const ADMIN = '@DENIUS09';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const ALGORITHM_VERSION = 17;
 const MAX_SESSIONS = 200;
-// Vùng dự đoán: độ tin cậy < 60% thì KHÔNG dự đoán; từ 73% trở lên cũng KHÔNG dự đoán.
+// Độ tin cậy < 60% thì KHÔNG dự đoán; đúng 73% cũng KHÔNG dự đoán; còn lại dự đoán bình thường.
 const SKIP_BELOW_CONFIDENCE = 60;
-const SKIP_AT_OR_ABOVE_CONFIDENCE = 73;
+const SKIP_EXACT_CONFIDENCE = 73;
+// Quy tắc đảo: sai 2 tay liên tiếp (dự đoán bình thường) -> từ tay thứ 3 đảo ngược dự đoán,
+// giữ đảo cho tới khi một tay ĐẢO bị sai, rồi quay lại dự đoán bình thường.
+const REVERSE_AFTER_LOSSES = 2;
 
 let dirty = false;
 
@@ -80,10 +83,10 @@ let dirty = false;
         return { predLabel, conf, net, agree, skills };
       }
 
-      // Vùng dự đoán: conf < skipBelow hoặc conf >= skipAtOrAbove thì BỎ QUA phiên (isSkip).
-      function analyze(sessions, skipBelow, skipAtOrAbove) {
+      // Bỏ qua phiên (isSkip) khi conf < skipBelow hoặc conf đúng bằng skipExact.
+      function analyze(sessions, skipBelow, skipExact) {
         const cur = corePredict(sessions);
-        const isSkip = cur.conf < skipBelow || cur.conf >= skipAtOrAbove;
+        const isSkip = cur.conf < skipBelow || cur.conf === skipExact;
         const probTaiPct = cur.predLabel === 'Tài' ? cur.conf : 100 - cur.conf;
         const probXiuPct = 100 - probTaiPct;
 
@@ -95,7 +98,7 @@ let dirty = false;
         const topNote = cur.skills[0].note;
         const bridgeLabel = isSkip ? 'CHỜ CẦU ĐẸP' : topNote.toUpperCase();
         const reason = isSkip
-          ? `Độ tin cậy ${cur.conf}% nằm ngoài vùng dự đoán (${skipBelow}% → dưới ${skipAtOrAbove}%). Tạm đứng ngoài — ${topNote}.`
+          ? `Độ tin cậy ${cur.conf}% ${cur.conf < skipBelow ? `dưới ${skipBelow}%` : `đúng ${skipExact}%`} → không dự đoán. Tạm đứng ngoài — ${topNote}.`
           : `${topNote} → Chốt ${cur.predLabel} (${cur.conf}%).`;
 
         const skillCards = cur.skills.map(s => ({
@@ -120,13 +123,13 @@ let dirty = false;
         };
       }
 
-      // runWalkForward của HTML — chép nguyên cấu trúc, chỉ đổi điều kiện bỏ qua theo vùng %.
-      function runWalkForward(sessions, skipBelow, skipAtOrAbove) {
+      // runWalkForward của HTML — chép nguyên cấu trúc, chỉ đổi điều kiện bỏ qua theo %.
+      function runWalkForward(sessions, skipBelow, skipExact) {
         if (sessions.length < 10) return { total: 0, wins: 0, rate: 0, maxLoss: 0, skipped: 0 };
         let wins = 0, total = 0, skipped = 0, curLoss = 0, maxLoss = 0;
         const startIdx = Math.min(6, Math.floor(sessions.length / 2));
         for (let i = startIdx; i < sessions.length; i++) {
-          const pred = analyze(sessions.slice(0, i), skipBelow, skipAtOrAbove);
+          const pred = analyze(sessions.slice(0, i), skipBelow, skipExact);
           if (pred.isSkip) { skipped++; continue; }
           total++;
           if (pred.prediction === sessions[i].result) {
@@ -274,7 +277,9 @@ function freshHyp() {
     history: [],
     lastBacktest: null,
     pending: null,
-    lastAnalysis: null
+    lastAnalysis: null,
+    reverseMode: false,
+    normalLosses: 0
   };
 }
 
@@ -293,7 +298,11 @@ function normalizeHyp(value) {
       : null,
     lastAnalysis: value.lastAnalysis && typeof value.lastAnalysis === 'object'
       ? value.lastAnalysis
-      : null
+      : null,
+    reverseMode: Boolean(value.reverseMode),
+    normalLosses: Number.isSafeInteger(Number(value.normalLosses))
+      ? Math.max(0, Number(value.normalLosses))
+      : 0
   };
 }
 
@@ -626,6 +635,21 @@ function settleObservation(sessionId, settled) {
   return true;
 }
 
+// Đảo ngược dự đoán (giữ nguyên độ tin cậy của tín hiệu gốc).
+function applyReverse(analysis) {
+  const reversedPrediction = analysis.prediction === 'Tài' ? 'Xỉu' : 'Tài';
+
+  return {
+    ...analysis,
+    prediction: reversedPrediction,
+    probTaiPct: analysis.probXiuPct,
+    probXiuPct: analysis.probTaiPct,
+    reversed: true,
+    bridgeLabel: `ĐẢO · ${analysis.bridgeLabel}`,
+    reason: `[ĐẢO NGƯỢC] Sai ${REVERSE_AFTER_LOSSES} tay liên tiếp → đảo ${analysis.prediction} thành ${reversedPrediction}. (${analysis.reason})`
+  };
+}
+
 // =========================================================================
 // processNewSessions của HTML — cùng thứ tự: chốt phiên chờ (ghi lịch sử đối soát),
 // phân tích bằng Vật Lý Xúc Xắc, rồi tạo dự đoán cho phiên kế tiếp.
@@ -644,7 +668,7 @@ function processNewSessions(sessionsIn) {
     const win = settled.result === pending.prediction;
     const hist = hyp.history;
 
-    // Phiên bỏ qua (ngoài vùng 60%–73%): không tính thắng/thua.
+    // Phiên bỏ qua (dưới 60% hoặc đúng 73%): không tính thắng/thua.
     if (!pending.skipped && !hist.some(h => h.phien === pending.targetId)) {
       hist.unshift({
         phien: pending.targetId,
@@ -652,10 +676,26 @@ function processNewSessions(sessionsIn) {
         confidence: pending.confidence,
         bridge: pending.bridge,
         actual: settled.result,
-        win
+        win,
+        reversed: Boolean(pending.reversed)
       });
       if (hist.length > 100) hist.length = 100;
 
+      if (pending.reversed) {
+        // Tay đảo bị sai -> quay lại dự đoán bình thường. Tay đảo đúng -> tiếp tục đảo.
+        if (!win) {
+          hyp.reverseMode = false;
+          hyp.normalLosses = 0;
+        }
+      } else if (win) {
+        hyp.normalLosses = 0;
+      } else {
+        hyp.normalLosses += 1;
+        if (hyp.normalLosses >= REVERSE_AFTER_LOSSES) {
+          hyp.reverseMode = true;
+          hyp.normalLosses = 0;
+        }
+      }
     }
 
     settleObservation(pending.targetId, settled);
@@ -667,11 +707,11 @@ function processNewSessions(sessionsIn) {
   let analysis = null;
 
   if (!hyp.pending || hyp.pending.targetId !== nextId) {
-    analysis = PHYSICS_CORE.analyze(sessions, SKIP_BELOW_CONFIDENCE, SKIP_AT_OR_ABOVE_CONFIDENCE);
-    hyp.lastBacktest = PHYSICS_CORE.runWalkForward(sessions, SKIP_BELOW_CONFIDENCE, SKIP_AT_OR_ABOVE_CONFIDENCE);
+    analysis = PHYSICS_CORE.analyze(sessions, SKIP_BELOW_CONFIDENCE, SKIP_EXACT_CONFIDENCE);
+    hyp.lastBacktest = PHYSICS_CORE.runWalkForward(sessions, SKIP_BELOW_CONFIDENCE, SKIP_EXACT_CONFIDENCE);
 
     if (analysis.isSkip) {
-      // Dưới 60% hoặc từ 73% trở lên -> không dự đoán, không tính thắng/thua.
+      // Dưới 60% hoặc đúng 73% -> không dự đoán, không tính thắng/thua.
       hyp.pending = {
         targetId: nextId,
         prediction: null,
@@ -688,11 +728,16 @@ function processNewSessions(sessionsIn) {
       };
       addObservation(hyp.pending, hyp.lastAnalysis);
     } else {
+      if (hyp.reverseMode) {
+        analysis = applyReverse(analysis);
+      }
+
       hyp.pending = {
         targetId: nextId,
         prediction: analysis.prediction,
         confidence: analysis.confidence,
-        bridge: analysis.bridgeLabel
+        bridge: analysis.bridgeLabel,
+        reversed: Boolean(analysis.reversed)
       };
       hyp.lastAnalysis = {
         targetId: nextId,
@@ -703,6 +748,7 @@ function processNewSessions(sessionsIn) {
         tierName: analysis.tierName,
         bridge: analysis.bridgeLabel,
         gate: analysis.gate.label,
+        reversed: Boolean(analysis.reversed),
         reason: analysis.reason,
         skills: analysis.skillCards.map(t => ({
           title: t.title,
@@ -964,12 +1010,14 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, {
       success: true,
       thuat_toan: 'Vật Lý Xúc Xắc (SOVEREIGN v9.0)',
-      vung_du_doan: `Chỉ dự đoán khi độ tin cậy từ ${SKIP_BELOW_CONFIDENCE}% đến dưới ${SKIP_AT_OR_ABOVE_CONFIDENCE}%`,
+      vung_du_doan: `Không dự đoán khi độ tin cậy dưới ${SKIP_BELOW_CONFIDENCE}% hoặc đúng ${SKIP_EXACT_CONFIDENCE}%; còn lại dự đoán bình thường`,
       tong: hist.length,
       dung: wins,
       sai: losses,
       ty_le: hist.length ? `${((wins / hist.length) * 100).toFixed(1)}%` : '0.0%',
       chuoi_thua_hien_tai: getLossStreak(),
+      che_do_hien_tai: store.hyp.reverseMode ? 'ĐẢO NGƯỢC' : 'BÌNH THƯỜNG',
+      quy_tac_dao: `Sai ${REVERSE_AFTER_LOSSES} tay liên tiếp → từ tay kế tiếp đảo ngược cho tới khi một tay đảo bị sai, rồi dự đoán bình thường lại`,
       backtest_walk_forward: store.hyp.lastBacktest
         ? {
             tong: store.hyp.lastBacktest.total,
