@@ -23,6 +23,9 @@ const ALGORITHM_VERSION = 21;
 const MAX_SESSIONS = 200;
 // Loại bàn của HTML (table.type): 'tx' = Tài Xỉu.
 const TABLE_TYPE = 'tx';
+// QUY TẮC DUY NHẤT: gãy 4 tay liên tiếp -> từ tay thứ 5 đảo ngược dự đoán, giữ đảo cho tới khi
+// một tay ĐẢO bị sai thì quay lại dự đoán bình thường.
+const REVERSE_AFTER_LOSSES = 4;
 
 let dirty = false;
 
@@ -400,7 +403,9 @@ function freshHyp() {
   return {
     history: [],
     pending: null,
-    lastAnalysis: null
+    lastAnalysis: null,
+    reverseMode: false,
+    normalLosses: 0
   };
 }
 
@@ -416,7 +421,11 @@ function normalizeHyp(value) {
       : null,
     lastAnalysis: value.lastAnalysis && typeof value.lastAnalysis === 'object'
       ? value.lastAnalysis
-      : null
+      : null,
+    reverseMode: Boolean(value.reverseMode),
+    normalLosses: Number.isSafeInteger(Number(value.normalLosses))
+      ? Math.max(0, Number(value.normalLosses))
+      : 0
   };
 }
 
@@ -776,9 +785,27 @@ function processNewSessions(sessionsIn) {
           signal: pending.signal,
           signalLevel: pending.signalLevel,
           actual: settled.result,
-          win: settled.result === pending.prediction
+          win: settled.result === pending.prediction,
+          reversed: Boolean(pending.reversed)
         });
         if (hist.length > 200) hist.length = 200;
+
+        const win = settled.result === pending.prediction;
+        if (pending.reversed) {
+          // Tay đảo bị sai -> quay lại bình thường. Tay đảo đúng -> tiếp tục đảo.
+          if (!win) {
+            hyp.reverseMode = false;
+            hyp.normalLosses = 0;
+          }
+        } else if (win) {
+          hyp.normalLosses = 0;
+        } else {
+          hyp.normalLosses += 1;
+          if (hyp.normalLosses >= REVERSE_AFTER_LOSSES) {
+            hyp.reverseMode = true;
+            hyp.normalLosses = 0;
+          }
+        }
       }
 
       settleObservation(pending.targetId, settled);
@@ -793,21 +820,29 @@ function processNewSessions(sessionsIn) {
 
   if (!hyp.pending || hyp.pending.targetId !== nextId) {
     if (analysis.ready) {
+      const reversed = hyp.reverseMode;
+      const finalPrediction = reversed
+        ? (analysis.predLabel === analysis.sides.a ? analysis.sides.b : analysis.sides.a)
+        : analysis.predLabel;
+
       hyp.pending = {
         targetId: nextId,
-        prediction: analysis.predLabel,
+        prediction: finalPrediction,
         confidence: analysis.confidence,
-        bridge: analysis.signal,
+        bridge: reversed ? `ĐẢO · ${analysis.signal}` : analysis.signal,
         signal: analysis.signal,
         signalLevel: analysis.signalLevel,
-        breakPredicted: analysis.breakNow
+        breakPredicted: analysis.breakNow,
+        reversed
       };
       hyp.lastAnalysis = {
         targetId: nextId,
         ready: true,
         skipped: false,
-        prediction: analysis.predLabel,
+        prediction: finalPrediction,
         confidence: analysis.confidence,
+        reversed,
+        originalPrediction: analysis.predLabel,
         signal: analysis.signal,
         signalLevel: analysis.signalLevel,
         breakProb: analysis.breakProb,
@@ -819,7 +854,9 @@ function processNewSessions(sessionsIn) {
         stats: analysis.stats,
         remain: analysis.remain,
         why: analysis.why,
-        reason: analysis.why,
+        reason: reversed
+          ? `[ĐẢO NGƯỢC] Gãy ${REVERSE_AFTER_LOSSES} tay liên tiếp → đảo ${analysis.predLabel} thành ${finalPrediction}. (${analysis.why})`
+          : analysis.why,
         extra: predictExtra(sessions)
       };
     } else {
@@ -1093,6 +1130,8 @@ const server = http.createServer(async (req, res) => {
       sai: losses,
       ty_le: hist.length ? `${((wins / hist.length) * 100).toFixed(1)}%` : '0.0%',
       chuoi_thua_hien_tai: getLossStreak(),
+      che_do_hien_tai: store.hyp.reverseMode ? 'ĐẢO NGƯỢC' : 'BÌNH THƯỜNG',
+      quy_tac_dao: `Gãy ${REVERSE_AFTER_LOSSES} tay liên tiếp → từ tay kế tiếp đảo ngược cho tới khi một tay đảo bị sai, rồi dự đoán bình thường lại`,
       so_phien_luu: store.sessions.length,
       nguon_du_lieu: store.lastSourceField || null,
       nguon_giong_html: store.lastSourceField === 'history.list',
