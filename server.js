@@ -19,304 +19,216 @@ const RELAY_URLS = [
 ];
 const ADMIN = '@DENIUS09';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
-const ALGORITHM_VERSION = 21;
-const MAX_SESSIONS = 200;
-// Loại bàn của HTML (table.type): 'tx' = Tài Xỉu.
-const TABLE_TYPE = 'tx';
-// QUY TẮC DUY NHẤT: gãy 4 tay liên tiếp -> từ tay thứ 5 đảo ngược dự đoán, giữ đảo cho tới khi
-// một tay ĐẢO bị sai thì quay lại dự đoán bình thường.
-const REVERSE_AFTER_LOSSES = 4;
+const ALGORITHM_VERSION = 22;
+// Số phiên tối đa giữ lại cho bảng Markov-3 (HTML giữ toàn bộ; 60000 phiên ≈ vài tuần).
+const MAX_SESSIONS = 60000;
 
 let dirty = false;
 
 // =========================================================================
-// CHAIN ANALYSIS ENGINE (TOOLN_TDAT2026.html) — getSides, oppSide, parseBlocks, detectPattern,
-// analyzeChain (hazard / pattern / trend → breakProb → dự đoán), predictExtra (tổng + xúc xắc),
-// parseOne + normalize. Chép NGUYÊN VĂN từ file HTML; không có quy tắc đảo / bẻ / bỏ qua nào khác.
+// TXMD5 · MARKOV-3 VIP (TXMD5___Markov-3_VIP_Live_Tracker.html) — chép NGUYÊN VĂN từ file HTML:
+// SUPER_VIP_PATTERNS / VIP_PATTERNS / INITIAL_DATA (189 phiên nền) / normalizeSessions /
+// buildMarkovTable / getTier / computeAll (chỉ thêm tham số sessions thay cho biến toàn cục).
+// Không còn thuật toán hay quy tắc cũ nào. Server CHỈ dự đoán khi mẫu 3 phiên là VIP hoặc SIÊU VIP.
 // =========================================================================
-  function getSides(type) {
-    if (type === 'chanle') return { a: 'Chẵn', b: 'Lẻ', aChar: 'C', bChar: 'L' };
-    return { a: 'Tài', b: 'Xỉu', aChar: 'T', bChar: 'X' };
-  }
+    const SUPER_VIP_PATTERNS = new Set(['XXX', 'XTT']);
+    const VIP_PATTERNS = new Set(['XXX', 'XTT', 'XXT', 'TXX']);
 
-  function oppSide(char, sides) { return char === sides.aChar ? sides.bChar : sides.aChar; }
+    const INITIAL_DATA = {"list":[
+      {"id":7210146,"resultTruyenThong":"XIU","dices":[5,1,4],"point":10},{"id":7210145,"resultTruyenThong":"TAI","dices":[1,5,5],"point":11},
+      {"id":7210144,"resultTruyenThong":"TAI","dices":[5,6,2],"point":13},{"id":7210143,"resultTruyenThong":"TAI","dices":[6,2,4],"point":12},
+      {"id":7210142,"resultTruyenThong":"XIU","dices":[2,1,5],"point":8},{"id":7210141,"resultTruyenThong":"XIU","dices":[4,2,2],"point":8},
+      {"id":7210140,"resultTruyenThong":"XIU","dices":[3,1,6],"point":10},{"id":7210139,"resultTruyenThong":"TAI","dices":[2,5,5],"point":12},
+      {"id":7210138,"resultTruyenThong":"TAI","dices":[6,2,3],"point":11},{"id":7210137,"resultTruyenThong":"TAI","dices":[2,4,6],"point":12},
+      {"id":7210136,"resultTruyenThong":"TAI","dices":[4,6,1],"point":11},{"id":7210135,"resultTruyenThong":"TAI","dices":[4,4,3],"point":11},
+      {"id":7210134,"resultTruyenThong":"XIU","dices":[3,2,5],"point":10},{"id":7210133,"resultTruyenThong":"TAI","dices":[3,4,6],"point":13},
+      {"id":7210132,"resultTruyenThong":"TAI","dices":[6,5,4],"point":15},{"id":7210131,"resultTruyenThong":"TAI","dices":[5,5,3],"point":13},
+      {"id":7210130,"resultTruyenThong":"XIU","dices":[1,1,4],"point":6},{"id":7210129,"resultTruyenThong":"XIU","dices":[4,1,1],"point":6},
+      {"id":7210128,"resultTruyenThong":"TAI","dices":[4,3,5],"point":12},{"id":7210127,"resultTruyenThong":"TAI","dices":[2,5,5],"point":12},
+      {"id":7210126,"resultTruyenThong":"TAI","dices":[5,1,6],"point":12},{"id":7210125,"resultTruyenThong":"TAI","dices":[4,5,4],"point":13},
+      {"id":7210124,"resultTruyenThong":"XIU","dices":[1,6,2],"point":9},{"id":7210123,"resultTruyenThong":"XIU","dices":[2,1,1],"point":4},
+      {"id":7210122,"resultTruyenThong":"XIU","dices":[1,6,3],"point":10},{"id":7210121,"resultTruyenThong":"XIU","dices":[1,2,1],"point":4},
+      {"id":7210120,"resultTruyenThong":"TAI","dices":[5,5,5],"point":15},{"id":7210119,"resultTruyenThong":"XIU","dices":[4,1,3],"point":8},
+      {"id":7210118,"resultTruyenThong":"TAI","dices":[4,6,4],"point":14},{"id":7210117,"resultTruyenThong":"XIU","dices":[2,1,6],"point":9},
+      {"id":7210116,"resultTruyenThong":"TAI","dices":[5,3,6],"point":14},{"id":7210115,"resultTruyenThong":"TAI","dices":[6,4,2],"point":12},
+      {"id":7210114,"resultTruyenThong":"TAI","dices":[6,3,4],"point":13},{"id":7210113,"resultTruyenThong":"TAI","dices":[6,2,6],"point":14},
+      {"id":7210112,"resultTruyenThong":"TAI","dices":[5,4,6],"point":15},{"id":7210111,"resultTruyenThong":"TAI","dices":[4,6,3],"point":13},
+      {"id":7210110,"resultTruyenThong":"TAI","dices":[3,3,5],"point":11},{"id":7210109,"resultTruyenThong":"TAI","dices":[5,5,2],"point":12},
+      {"id":7210108,"resultTruyenThong":"XIU","dices":[3,1,4],"point":8},{"id":7210107,"resultTruyenThong":"TAI","dices":[2,4,5],"point":11},
+      {"id":7210106,"resultTruyenThong":"TAI","dices":[6,1,4],"point":11},{"id":7210105,"resultTruyenThong":"XIU","dices":[1,3,2],"point":6},
+      {"id":7210104,"resultTruyenThong":"XIU","dices":[4,1,2],"point":7},{"id":7210103,"resultTruyenThong":"TAI","dices":[4,4,6],"point":14},
+      {"id":7210102,"resultTruyenThong":"TAI","dices":[5,5,3],"point":13},{"id":7210101,"resultTruyenThong":"XIU","dices":[5,3,2],"point":10},
+      {"id":7210100,"resultTruyenThong":"TAI","dices":[2,5,5],"point":12},{"id":7210099,"resultTruyenThong":"TAI","dices":[6,5,4],"point":15},
+      {"id":7210098,"resultTruyenThong":"TAI","dices":[6,6,6],"point":18},{"id":7210097,"resultTruyenThong":"XIU","dices":[1,1,3],"point":5},
+      {"id":7210096,"resultTruyenThong":"XIU","dices":[1,6,1],"point":8},{"id":7210095,"resultTruyenThong":"XIU","dices":[6,2,1],"point":9},
+      {"id":7210094,"resultTruyenThong":"TAI","dices":[4,3,5],"point":12},{"id":7210093,"resultTruyenThong":"TAI","dices":[6,4,4],"point":14},
+      {"id":7210092,"resultTruyenThong":"XIU","dices":[2,2,4],"point":8},{"id":7210091,"resultTruyenThong":"TAI","dices":[2,4,5],"point":11},
+      {"id":7210090,"resultTruyenThong":"XIU","dices":[1,3,2],"point":6},{"id":7210089,"resultTruyenThong":"XIU","dices":[2,5,2],"point":9},
+      {"id":7210088,"resultTruyenThong":"XIU","dices":[2,3,4],"point":9},{"id":7210087,"resultTruyenThong":"TAI","dices":[5,6,4],"point":15},
+      {"id":7210086,"resultTruyenThong":"TAI","dices":[2,5,6],"point":13},{"id":7210085,"resultTruyenThong":"XIU","dices":[6,2,1],"point":9},
+      {"id":7210084,"resultTruyenThong":"TAI","dices":[4,6,2],"point":12},{"id":7210083,"resultTruyenThong":"TAI","dices":[2,5,4],"point":11},
+      {"id":7210082,"resultTruyenThong":"TAI","dices":[3,5,4],"point":12},{"id":7210081,"resultTruyenThong":"XIU","dices":[4,3,3],"point":10},
+      {"id":7210080,"resultTruyenThong":"TAI","dices":[2,6,4],"point":12},{"id":7210079,"resultTruyenThong":"XIU","dices":[4,2,4],"point":10},
+      {"id":7210078,"resultTruyenThong":"TAI","dices":[6,6,5],"point":17},{"id":7210077,"resultTruyenThong":"XIU","dices":[1,6,1],"point":8},
+      {"id":7210076,"resultTruyenThong":"TAI","dices":[3,5,4],"point":12},{"id":7210075,"resultTruyenThong":"XIU","dices":[2,4,4],"point":10},
+      {"id":7210074,"resultTruyenThong":"XIU","dices":[3,2,5],"point":10},{"id":7210073,"resultTruyenThong":"XIU","dices":[2,6,2],"point":10},
+      {"id":7210072,"resultTruyenThong":"TAI","dices":[5,6,4],"point":15},{"id":7210071,"resultTruyenThong":"XIU","dices":[4,1,5],"point":10},
+      {"id":7210070,"resultTruyenThong":"TAI","dices":[6,5,4],"point":15},{"id":7210069,"resultTruyenThong":"TAI","dices":[5,2,5],"point":12},
+      {"id":7210068,"resultTruyenThong":"TAI","dices":[3,6,3],"point":12},{"id":7210067,"resultTruyenThong":"XIU","dices":[3,1,1],"point":5},
+      {"id":7210066,"resultTruyenThong":"XIU","dices":[3,3,1],"point":7},{"id":7210065,"resultTruyenThong":"XIU","dices":[4,2,1],"point":7},
+      {"id":7210064,"resultTruyenThong":"TAI","dices":[4,5,5],"point":14},{"id":7210063,"resultTruyenThong":"TAI","dices":[2,6,3],"point":11},
+      {"id":7210062,"resultTruyenThong":"TAI","dices":[3,6,4],"point":13},{"id":7210061,"resultTruyenThong":"XIU","dices":[1,4,4],"point":9},
+      {"id":7210060,"resultTruyenThong":"XIU","dices":[2,1,6],"point":9},{"id":7210059,"resultTruyenThong":"XIU","dices":[1,6,2],"point":9},
+      {"id":7210058,"resultTruyenThong":"TAI","dices":[6,5,3],"point":14},{"id":7210057,"resultTruyenThong":"TAI","dices":[5,3,6],"point":14},
+      {"id":7210056,"resultTruyenThong":"TAI","dices":[3,6,5],"point":14},{"id":7210055,"resultTruyenThong":"XIU","dices":[4,4,2],"point":10},
+      {"id":7210054,"resultTruyenThong":"TAI","dices":[5,6,1],"point":12},{"id":7210053,"resultTruyenThong":"TAI","dices":[6,5,4],"point":15},
+      {"id":7210052,"resultTruyenThong":"TAI","dices":[4,6,5],"point":15},{"id":7210051,"resultTruyenThong":"TAI","dices":[5,2,4],"point":11},
+      {"id":7210050,"resultTruyenThong":"TAI","dices":[4,2,6],"point":12},{"id":7210049,"resultTruyenThong":"XIU","dices":[3,2,5],"point":10},
+      {"id":7210048,"resultTruyenThong":"XIU","dices":[1,4,4],"point":9},{"id":7210047,"resultTruyenThong":"TAI","dices":[6,4,4],"point":14},
+      {"id":7210046,"resultTruyenThong":"XIU","dices":[1,2,5],"point":8},{"id":7210045,"resultTruyenThong":"XIU","dices":[2,2,2],"point":6},
+      {"id":7210044,"resultTruyenThong":"TAI","dices":[2,6,3],"point":11},{"id":7210043,"resultTruyenThong":"XIU","dices":[1,1,6],"point":8},
+      {"id":7210042,"resultTruyenThong":"TAI","dices":[1,5,6],"point":12},{"id":7210041,"resultTruyenThong":"TAI","dices":[5,5,3],"point":13},
+      {"id":7210040,"resultTruyenThong":"TAI","dices":[4,4,4],"point":12},{"id":7210039,"resultTruyenThong":"XIU","dices":[1,1,5],"point":7},
+      {"id":7210038,"resultTruyenThong":"XIU","dices":[6,1,1],"point":8},{"id":7210037,"resultTruyenThong":"TAI","dices":[6,5,6],"point":17},
+      {"id":7210036,"resultTruyenThong":"TAI","dices":[6,2,6],"point":14},{"id":7210035,"resultTruyenThong":"TAI","dices":[6,4,6],"point":16},
+      {"id":7210034,"resultTruyenThong":"XIU","dices":[1,1,4],"point":6},{"id":7210033,"resultTruyenThong":"XIU","dices":[1,1,2],"point":4},
+      {"id":7210032,"resultTruyenThong":"XIU","dices":[1,3,5],"point":9},{"id":7210031,"resultTruyenThong":"TAI","dices":[5,5,6],"point":16},
+      {"id":7210030,"resultTruyenThong":"XIU","dices":[4,5,1],"point":10},{"id":7210029,"resultTruyenThong":"TAI","dices":[5,3,5],"point":13},
+      {"id":7210028,"resultTruyenThong":"TAI","dices":[4,3,4],"point":11},{"id":7210027,"resultTruyenThong":"TAI","dices":[4,2,5],"point":11},
+      {"id":7210026,"resultTruyenThong":"TAI","dices":[3,6,4],"point":13},{"id":7210025,"resultTruyenThong":"XIU","dices":[1,5,3],"point":9},
+      {"id":7210024,"resultTruyenThong":"XIU","dices":[5,3,2],"point":10},{"id":7210023,"resultTruyenThong":"TAI","dices":[6,4,4],"point":14},
+      {"id":7210022,"resultTruyenThong":"XIU","dices":[5,1,1],"point":7},{"id":7210021,"resultTruyenThong":"XIU","dices":[1,3,2],"point":6},
+      {"id":7210020,"resultTruyenThong":"XIU","dices":[4,5,1],"point":10},{"id":7210019,"resultTruyenThong":"TAI","dices":[6,1,6],"point":13},
+      {"id":7210018,"resultTruyenThong":"TAI","dices":[3,4,6],"point":13},{"id":7210017,"resultTruyenThong":"TAI","dices":[5,2,5],"point":12},
+      {"id":7210016,"resultTruyenThong":"XIU","dices":[1,6,1],"point":8},{"id":7210015,"resultTruyenThong":"TAI","dices":[4,5,6],"point":15},
+      {"id":7210014,"resultTruyenThong":"XIU","dices":[2,2,6],"point":10},{"id":7210013,"resultTruyenThong":"TAI","dices":[4,6,1],"point":11},
+      {"id":7210012,"resultTruyenThong":"TAI","dices":[4,3,6],"point":13},{"id":7210011,"resultTruyenThong":"TAI","dices":[4,4,5],"point":13},
+      {"id":7210010,"resultTruyenThong":"TAI","dices":[3,4,6],"point":13},{"id":7210009,"resultTruyenThong":"XIU","dices":[1,3,1],"point":5},
+      {"id":7210008,"resultTruyenThong":"XIU","dices":[2,3,4],"point":9},{"id":7210007,"resultTruyenThong":"TAI","dices":[2,6,6],"point":14},
+      {"id":7210006,"resultTruyenThong":"TAI","dices":[1,5,5],"point":11},{"id":7210005,"resultTruyenThong":"XIU","dices":[1,4,1],"point":6},
+      {"id":7210004,"resultTruyenThong":"TAI","dices":[6,4,2],"point":12},{"id":7210003,"resultTruyenThong":"XIU","dices":[4,5,1],"point":10},
+      {"id":7210002,"resultTruyenThong":"XIU","dices":[6,1,2],"point":9},{"id":7210001,"resultTruyenThong":"XIU","dices":[2,5,2],"point":9},
+      {"id":7210000,"resultTruyenThong":"XIU","dices":[4,2,2],"point":8},{"id":7209999,"resultTruyenThong":"TAI","dices":[1,5,6],"point":12},
+      {"id":7209998,"resultTruyenThong":"XIU","dices":[2,5,2],"point":9},{"id":7209997,"resultTruyenThong":"TAI","dices":[5,5,6],"point":16},
+      {"id":7209996,"resultTruyenThong":"TAI","dices":[1,6,6],"point":13},{"id":7209995,"resultTruyenThong":"TAI","dices":[6,5,2],"point":13},
+      {"id":7209994,"resultTruyenThong":"TAI","dices":[2,6,5],"point":13},{"id":7209993,"resultTruyenThong":"XIU","dices":[4,3,1],"point":8},
+      {"id":7209992,"resultTruyenThong":"XIU","dices":[4,1,4],"point":9},{"id":7209991,"resultTruyenThong":"XIU","dices":[2,2,2],"point":6},
+      {"id":7209990,"resultTruyenThong":"TAI","dices":[5,3,5],"point":13},{"id":7209989,"resultTruyenThong":"TAI","dices":[6,6,3],"point":15},
+      {"id":7209988,"resultTruyenThong":"TAI","dices":[4,6,1],"point":11},{"id":7209987,"resultTruyenThong":"TAI","dices":[5,4,4],"point":13},
+      {"id":7209986,"resultTruyenThong":"XIU","dices":[2,2,1],"point":5},{"id":7209985,"resultTruyenThong":"XIU","dices":[6,2,1],"point":9},
+      {"id":7209984,"resultTruyenThong":"XIU","dices":[2,1,1],"point":4},{"id":7209983,"resultTruyenThong":"TAI","dices":[3,4,6],"point":13},
+      {"id":7209982,"resultTruyenThong":"XIU","dices":[1,3,2],"point":6},{"id":7209981,"resultTruyenThong":"XIU","dices":[2,3,4],"point":9},
+      {"id":7209980,"resultTruyenThong":"XIU","dices":[4,3,1],"point":8},{"id":7209979,"resultTruyenThong":"TAI","dices":[4,5,4],"point":13},
+      {"id":7209978,"resultTruyenThong":"XIU","dices":[1,1,5],"point":7},{"id":7209977,"resultTruyenThong":"XIU","dices":[1,1,2],"point":4},
+      {"id":7209976,"resultTruyenThong":"XIU","dices":[2,3,1],"point":6},{"id":7209975,"resultTruyenThong":"TAI","dices":[6,5,2],"point":13},
+      {"id":7209974,"resultTruyenThong":"TAI","dices":[3,2,6],"point":11},{"id":7209973,"resultTruyenThong":"TAI","dices":[6,4,6],"point":16},
+      {"id":7209972,"resultTruyenThong":"TAI","dices":[6,6,5],"point":17},{"id":7209971,"resultTruyenThong":"TAI","dices":[5,3,6],"point":14},
+      {"id":7209970,"resultTruyenThong":"TAI","dices":[6,4,6],"point":16},{"id":7209969,"resultTruyenThong":"TAI","dices":[3,3,6],"point":12},
+      {"id":7209968,"resultTruyenThong":"XIU","dices":[2,6,1],"point":9},{"id":7209967,"resultTruyenThong":"XIU","dices":[1,3,5],"point":9},
+      {"id":7209966,"resultTruyenThong":"TAI","dices":[4,4,3],"point":11},{"id":7209965,"resultTruyenThong":"TAI","dices":[6,5,2],"point":13},
+      {"id":7209964,"resultTruyenThong":"XIU","dices":[2,5,2],"point":9},{"id":7209963,"resultTruyenThong":"TAI","dices":[6,5,6],"point":17},
+      {"id":7209962,"resultTruyenThong":"XIU","dices":[4,3,1],"point":8},{"id":7209961,"resultTruyenThong":"TAI","dices":[5,2,6],"point":13},
+      {"id":7209960,"resultTruyenThong":"TAI","dices":[4,6,4],"point":14},{"id":7209959,"resultTruyenThong":"TAI","dices":[5,4,5],"point":14},
+      {"id":7209958,"resultTruyenThong":"XIU","dices":[4,5,1],"point":10}
+    ]};
 
-  // ============================================================
-  // CHAIN ANALYSIS ENGINE — pure data-driven, no fixed rules
-  // ============================================================
-  function parseBlocks(sessions, sides) {
-    const blocks = [];
-    for (const s of sessions) {
-      const ch = s.result === sides.a ? sides.aChar : sides.bChar;
-      if (!blocks.length || blocks[blocks.length - 1].dir !== ch) blocks.push({ dir: ch, len: 1 });
-      else blocks[blocks.length - 1].len++;
-    }
-    return blocks;
-  }
+    const labelVN = (r) => r === 'TAI' ? 'TÀI' : 'XỈU';
+    const shortCh = (r) => r === 'TAI' ? 'T' : 'X';
 
-  function detectPattern(blocks, current, completed) {
-    // Uniform blocks: 2-2-2 / 3-3-3 / 4-4-4 ...
-    if (completed.length >= 3) {
-      const l3 = completed.slice(-3).map(b => b.len);
-      if (l3[0] === l3[1] && l3[1] === l3[2] && l3[0] >= 2) {
-        return { type: 'uniform', blockLen: l3[0], confidence: 0.7, label: `Đều ${l3[0]}-${l3[0]}-${l3[0]}` };
+    function normalizeSessions(rawList) {
+      if (!Array.isArray(rawList)) return [];
+      const map = new Map();
+      for (const item of rawList) {
+        const id = Number(item.id);
+        const dices = Array.isArray(item.dices) ? item.dices.map(Number) : [];
+        const point = item.point !== undefined ? Number(item.point) : dices.reduce((a, b) => a + b, 0);
+        const res = (item.resultTruyenThong || (point >= 11 ? 'TAI' : 'XIU')).toUpperCase();
+        if (!Number.isFinite(id) || !Number.isFinite(point)) continue;
+        map.set(id, { id, dices, point, result: res === 'TAI' ? 'TAI' : 'XIU' });
       }
+      return Array.from(map.values()).sort((a, b) => a.id - b.id);
     }
-    // Ping-pong: many single blocks
-    if (current.len === 1) {
-      let tail = 0;
-      for (let i = completed.length - 1; i >= 0; i--) {
-        if (completed[i].len === 1) tail++;
-        else break;
+
+    function buildMarkovTable(arr) {
+      const keys = ['TTT','TTX','TXT','TXX','XTT','XTX','XXT','XXX'];
+      const table = {};
+      for (const k of keys) table[k] = { T: 0, X: 0, total: 0, pred: 'TAI', conf: 50 };
+      for (let i = 3; i < arr.length; i++) {
+        const k = shortCh(arr[i-3].result) + shortCh(arr[i-2].result) + shortCh(arr[i-1].result);
+        if (arr[i].result === 'TAI') table[k].T++; else table[k].X++;
+        table[k].total++;
       }
-      if (tail >= 3) return { type: 'pingpong', confidence: 0.6, label: `Ping-pong ${tail + 1} nhịp` };
-    }
-    // Growing: 1-2-3 / 2-3-4
-    if (completed.length >= 3) {
-      const l3 = completed.slice(-3).map(b => b.len);
-      if (l3[0] + 1 === l3[1] && l3[1] + 1 === l3[2]) {
-        return { type: 'growing', confidence: 0.55, label: `Tăng dần ${l3.join('-')}` };
-      }
-      if (l3[0] - 1 === l3[1] && l3[1] - 1 === l3[2] && l3[2] >= 1) {
-        return { type: 'shrinking', confidence: 0.55, label: `Giảm dần ${l3.join('-')}` };
-      }
-    }
-    return { type: 'none', confidence: 0, label: '' };
-  }
-
-  function analyzeChain(sessions, type) {
-    const sides = getSides(type);
-    if (!sessions || sessions.length < 4) {
-      return { ready: false, sides, message: 'Cần ít nhất 4 phiên để phân tích' };
-    }
-    const blocks = parseBlocks(sessions, sides);
-    if (blocks.length < 4) {
-      return { ready: false, sides, blocks, message: 'Chưa đủ khối để phân tích (cần ≥4 khối)' };
-    }
-
-    const current = blocks[blocks.length - 1];
-    const completed = blocks.slice(0, -1);
-
-    // Stats
-    const lens = completed.map(b => b.len);
-    const sorted = [...lens].sort((a, b) => a - b);
-    const m = sorted.length;
-    const pct = p => sorted[Math.min(m - 1, Math.floor(m * p))];
-    const stats = {
-      p25: pct(0.25), p50: pct(0.50), p75: pct(0.75), p90: pct(0.90),
-      maxLen: sorted[m - 1], minLen: sorted[0],
-      avg: lens.reduce((a, b) => a + b, 0) / m
-    };
-
-    // Empirical hazard: P(chain ends at L | chain reached L)
-    const maxL = stats.maxLen + 3;
-    const hazard = {};
-    const recentHazard = {};
-    for (let L = 1; L <= maxL; L++) {
-      let r1 = 0, e1 = 0, r2 = 0, e2 = 0;
-      for (let i = 0; i < completed.length; i++) {
-        const b = completed[i];
-        const decay = Math.pow(0.9, completed.length - 1 - i);
-        if (b.len >= L) { r1++; r2 += decay; }
-        if (b.len === L) { e1++; e2 += decay; }
-      }
-      hazard[L] = (e1 + 0.5) / (r1 + 1);        // Laplace smoothed
-      recentHazard[L] = (e2 + 0.5) / (r2 + 1);  // recent-weighted
-    }
-
-    const curL = current.len;
-    const hCur = hazard[curL] || 0.5;
-    const rhCur = recentHazard[curL] || 0.5;
-
-    // Adaptive relative position (compare to recent chains, not fixed threshold)
-    const recentLens = completed.slice(-8).map(b => b.len);
-    const recentMax = Math.max(...recentLens);
-    let relMod = 0;
-    if (curL > recentMax) relMod = 0.15;
-    else if (curL === recentMax) relMod = 0.08;
-    else if (curL > stats.p50) relMod = 0.03;
-    else if (curL < stats.p50) relMod = -0.05;
-
-    // Pattern modifier (data-driven, not fixed)
-    const pattern = detectPattern(blocks, current, completed);
-    let patMod = 0;
-    if (pattern.type === 'uniform') {
-      if (curL === pattern.blockLen) patMod = 0.18;
-      else if (curL < pattern.blockLen) patMod = -0.12;
-      else patMod = 0.08;
-    } else if (pattern.type === 'pingpong') patMod = 0.05;
-    else if (pattern.type === 'growing') patMod = -0.04;
-    else if (pattern.type === 'shrinking') patMod = 0.06;
-
-    // Trend modifier (recent vs older, adaptive)
-    let trendMod = 0, trendLabel = 'ổn định';
-    if (completed.length >= 6) {
-      const rec = completed.slice(-3).reduce((a, b) => a + b.len, 0) / 3;
-      const old = completed.slice(-6, -3).reduce((a, b) => a + b.len, 0) / 3;
-      if (rec < old * 0.75) { trendMod = 0.05; trendLabel = 'ngắn lại'; }
-      else if (rec > old * 1.25) { trendMod = -0.04; trendLabel = 'dài ra'; }
-    }
-
-    // Combine — all data-driven, no fixed thresholds except 0.5 Bayes-optimal
-    const breakProb = Math.max(0.05, Math.min(0.95,
-      hCur * 0.6 + rhCur * 0.4 + relMod + patMod + trendMod
-    ));
-
-    // Decision
-    const breakNow = breakProb > 0.5;
-    const predDir = breakNow ? oppSide(current.dir, sides) : current.dir;
-    const predLabel = predDir === sides.aChar ? sides.a : sides.b;
-
-    // Confidence (non-linear mapping)
-    const confidence = Math.round(50 + Math.pow(Math.abs(breakProb - 0.5) * 2, 0.7) * 45);
-
-    // Signal label (based on probability, not arbitrary)
-    let signal, signalLevel;
-    if (breakProb >= 0.75) { signal = 'BẺ MẠNH'; signalLevel = 'strong-break'; }
-    else if (breakProb >= 0.65) { signal = 'BẺ RÕ'; signalLevel = 'break'; }
-    else if (breakProb > 0.5) { signal = 'NGHI BẺ'; signalLevel = 'weak-break'; }
-    else if (breakProb > 0.35) { signal = 'THEO NHẸ'; signalLevel = 'weak-follow'; }
-    else if (breakProb > 0.2) { signal = 'THEO RÕ'; signalLevel = 'follow'; }
-    else { signal = 'THEO CHUẨN'; signalLevel = 'strong-follow'; }
-
-    // Why string
-    const endedAtCur = completed.filter(b => b.len === curL).length;
-    const reachedAtCur = completed.filter(b => b.len >= curL).length;
-    const posText = curL > stats.p75 ? `vượt P75 (${stats.p75})`
-      : curL > stats.p50 ? `trên P50 (${stats.p50})`
-      : `dưới P50 (${stats.p50})`;
-    const patText = pattern.type !== 'none' ? ` • ${pattern.label}` : '';
-    const trendText = trendLabel !== 'ổn định' ? ` • Xu hướng ${trendLabel}` : '';
-    const why = `${endedAtCur}/${reachedAtCur} chuỗi kết thúc tại tay ${curL} (h=${Math.round(hCur * 100)}%) • ${posText}${patText}${trendText}`;
-
-    return {
-      ready: true,
-      blocks, current, completed, stats, hazard, recentHazard,
-      pattern, trendLabel,
-      breakProb: Number(breakProb.toFixed(2)),
-      breakNow, confidence,
-      predLabel, predDir,
-      signal, signalLevel,
-      curDirLabel: current.dir === sides.aChar ? sides.a : sides.b,
-      curDirChar: current.dir,
-      curLen: curL,
-      sides,
-      why,
-      remain: {
-        p50: Math.max(0, stats.p50 - curL),
-        p75: Math.max(0, stats.p75 - curL),
-        p90: Math.max(0, stats.p90 - curL),
-        max: Math.max(0, stats.maxLen - curL)
-      },
-      maxRange: Math.max(stats.maxLen + 2, curL + 2, 10),
-      endedAtCur, reachedAtCur, hCur, rhCur
-    };
-  }
-
-  // ============================================================
-  // EXTRA PREDICTIONS (sum + dice) — frequency-based
-  // ============================================================
-  function predictExtra(sessions) {
-    const W = Math.min(30, sessions.length);
-    const recent = sessions.slice(-W);
-    if (!recent.length) return null;
-
-    // Sum frequency
-    const sumCounts = {};
-    for (const s of recent) {
-      if (s.sum >= 3 && s.sum <= 18) sumCounts[s.sum] = (sumCounts[s.sum] || 0) + 1;
-    }
-    let topSum = 0, topSumCount = 0;
-    for (const [sum, c] of Object.entries(sumCounts)) {
-      if (c > topSumCount) { topSum = Number(sum); topSumCount = c; }
-    }
-    const topSumPct = W > 0 ? Math.round(topSumCount / W * 100) : 0;
-
-    // Dice frequency per position
-    const posCounts = [[0,0,0,0,0,0], [0,0,0,0,0,0], [0,0,0,0,0,0]];
-    let diceData = 0;
-    for (const s of recent) {
-      if (s.dice && s.dice.length === 3) {
-        diceData++;
-        for (let i = 0; i < 3; i++) {
-          const d = s.dice[i];
-          if (d >= 1 && d <= 6) posCounts[i][d - 1]++;
+      for (const k of keys) {
+        const st = table[k];
+        if (st.total > 0) {
+          st.pred = st.T >= st.X ? 'TAI' : 'XIU';
+          const best = Math.max(st.T, st.X);
+          st.conf = (best / st.total) * 100;
         }
       }
+      return table;
     }
-    const topDice = posCounts.map(counts => {
-      const maxC = Math.max(...counts);
-      const idx = counts.indexOf(maxC);
-      const total = counts.reduce((a, b) => a + b, 0);
-      return { value: idx + 1, pct: total > 0 ? Math.round(maxC / total * 100) : 0 };
-    });
 
-    // Sum distribution for mini chart
-    const sumDist = [];
-    for (let s = 3; s <= 18; s++) sumDist.push({ sum: s, count: sumCounts[s] || 0 });
-
-    return {
-      window: W,
-      hasDiceData: diceData > 0,
-      topSum, topSumPct,
-      topDice, sumDist
-    };
-  }
-
-  // ============================================================
-  // NORMALIZE SESSIONS
-  // ============================================================
-  function parseOne(raw, type) {
-    if (!raw || typeof raw !== 'object') return null;
-    const id = Number(raw.phien ?? raw.id ?? raw.sessionId ?? raw.SessionId ?? raw.issue ?? 0);
-    let dice = raw.dices || raw.xucXac || raw.dice || null;
-    if (!Array.isArray(dice) && (raw.d1 || raw.Dice1)) {
-      dice = [Number(raw.d1 ?? raw.Dice1), Number(raw.d2 ?? raw.Dice2), Number(raw.d3 ?? raw.Dice3)];
+    function getTier(pattern) {
+      if (SUPER_VIP_PATTERNS.has(pattern)) return 'super';
+      if (VIP_PATTERNS.has(pattern)) return 'vip';
+      return 'normal';
     }
-    if (Array.isArray(dice)) dice = dice.slice(0, 3).map(Number);
-    else dice = null;
-    let sum = Number(raw.point ?? raw.sum ?? raw.total ?? raw.DiceSum ??
-      (dice ? dice.reduce((a, b) => a + b, 0) : 0));
-    const resRaw = String(raw.resultTruyenThong ?? raw.result ?? raw.ketQua ?? raw.KetQua ?? raw.tx ?? '');
 
-    let result;
-    if (type === 'chanle') {
-      if (/chẵn|chan|^c$/i.test(resRaw)) result = 'Chẵn';
-      else if (/lẻ|le|^l$/i.test(resRaw)) result = 'Lẻ';
-      else if (sum >= 3 && sum <= 18) result = sum % 2 === 0 ? 'Chẵn' : 'Lẻ';
-      else return null;
-    } else {
-      if (/tài|tai|^t$/i.test(resRaw)) result = 'Tài';
-      else if (/xỉu|xiu|^x$/i.test(resRaw)) result = 'Xỉu';
-      else if (sum >= 11) result = 'Tài';
-      else if (sum >= 3 && sum <= 10) result = 'Xỉu';
-      else return null;
-    }
-    if (!sum || sum < 3 || sum > 18) sum = result === 'Tài' ? 12 : 9;
-    return { id: Number.isFinite(id) && id > 0 ? id : 0, dice, sum, result };
-  }
+    function computeAll(sessions) {
+      const table = buildMarkovTable(sessions);
+      const rows = [];
+      let wins = 0, total = 0;
+      let vipWins = 0, vipTotal = 0;
+      let superWins = 0, superTotal = 0;
+      const chartLabels = [];
+      const chartRates = [];
 
-  function normalize(raw, type) {
-    let arr = [];
-    if (Array.isArray(raw)) arr = raw;
-    else if (raw && typeof raw === 'object') {
-      if (Array.isArray(raw.list)) arr = raw.list;
-      else if (Array.isArray(raw.data)) arr = raw.data;
-      else if (Array.isArray(raw.sessions)) arr = raw.sessions;
-      else if (Array.isArray(raw.items)) arr = raw.items;
-      else if (raw.phien || raw.id || raw.sessionId) arr = [raw];
-    }
-    const out = [];
-    for (let i = 0; i < arr.length; i++) {
-      const p = parseOne(arr[i], type);
-      if (p) {
-        if (!p.id) p.id = i + 1;
-        out.push(p);
+      for (let i = 0; i < sessions.length; i++) {
+        const s = sessions[i];
+        if (i >= 3) {
+          const pattern = shortCh(sessions[i-3].result) + shortCh(sessions[i-2].result) + shortCh(sessions[i-1].result);
+          const tier = getTier(pattern);
+          let pred = table[pattern].pred;
+          if (tier === 'normal' && i >= 5) {
+            const avg5 = (sessions[i-1].point + sessions[i-2].point + sessions[i-3].point + sessions[i-4].point + sessions[i-5].point) / 5;
+            pred = avg5 > 11.5 ? 'XIU' : 'TAI';
+          }
+          const ok = pred === s.result;
+          total++; if (ok) wins++;
+          if (tier === 'vip' || tier === 'super') { vipTotal++; if (ok) vipWins++; }
+          if (tier === 'super') { superTotal++; if (ok) superWins++; }
+          const cumRate = (wins / total) * 100;
+          chartLabels.push(`#${String(s.id).slice(-4)}`);
+          chartRates.push(Number(cumRate.toFixed(1)));
+          rows.push({ ...s, hasPred: true, pattern, tier, pred, ok });
+        } else {
+          rows.push({ ...s, hasPred: false });
+        }
       }
+      return { table, rows, wins, total, vipWins, vipTotal, superWins, superTotal, chartLabels, chartRates };
     }
-    if (out.length >= 2 && out[0].id > out[out.length - 1].id) out.reverse();
-    return out;
-  }
+
+const toViLabel = (r) => (r === 'TAI' ? 'Tài' : 'Xỉu');
+
+// Phần "dự đoán phiên kế tiếp" của renderAll: mẫu = 3 phiên cuối, bảng Markov học từ toàn bộ phiên.
+function predictNext(sessions) {
+  const table = buildMarkovTable(sessions);
+  const s1 = sessions[sessions.length - 1];
+  const s2 = sessions[sessions.length - 2];
+  const s3 = sessions[sessions.length - 3];
+  const pattern = shortCh(s3.result) + shortCh(s2.result) + shortCh(s1.result);
+  const st = table[pattern];
+  const tier = getTier(pattern);
+  return { pattern, tier, st, pred: st.pred };
+}
+
+// maxLoseOf của renderAll (gãy tối đa).
+function maxLoseOf(arr) {
+  let m = 0, c = 0;
+  for (const r of arr) { if (!r.ok) { c++; if (c > m) m = c; } else c = 0; }
+  return m;
+}
 
 // =========================================================================
 // ĐỌC LỊCH SỬ — giống fetchLiveData của HTML: gọi link gốc (5 giây), cần >= 4 phiên sau normalize.
@@ -333,9 +245,10 @@ async function fetchOnce(url) {
     });
     clearTimeout(timer);
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const normalized = normalize(await res.json(), TABLE_TYPE);
-    if (normalized.length < 4) throw new Error('Invalid');
-    return normalized;
+    const json = await res.json();
+    const incoming = normalizeSessions(json.list || json);
+    if (incoming.length === 0) throw new Error('Empty');
+    return incoming;
   } catch (err) {
     clearTimeout(timer);
     throw err;
@@ -403,9 +316,7 @@ function freshHyp() {
   return {
     history: [],
     pending: null,
-    lastAnalysis: null,
-    reverseMode: false,
-    normalLosses: 0
+    lastAnalysis: null
   };
 }
 
@@ -421,11 +332,7 @@ function normalizeHyp(value) {
       : null,
     lastAnalysis: value.lastAnalysis && typeof value.lastAnalysis === 'object'
       ? value.lastAnalysis
-      : null,
-    reverseMode: Boolean(value.reverseMode),
-    normalLosses: Number.isSafeInteger(Number(value.normalLosses))
-      ? Math.max(0, Number(value.normalLosses))
-      : 0
+      : null
   };
 }
 
@@ -639,35 +546,43 @@ function toPick(value) {
 }
 
 // Lưu danh sách phiên đã chuẩn hóa (làm nguồn dự phòng khi API lỗi).
-function rememberSessions(sessions) {
-  const slim = sessions.slice(-MAX_SESSIONS);
-  const prev = store.sessions[store.sessions.length - 1];
-  const last = slim[slim.length - 1];
-
-  if (!prev || prev.id !== last.id || store.sessions.length !== slim.length) {
+// Gộp phiên mới vào danh sách đã có (giống fetchLiveAPI của HTML: Map theo id, sort tăng dần).
+// Lần đầu dùng INITIAL_DATA làm dữ liệu nền như boot() của HTML.
+function seedSessions() {
+  if (!Array.isArray(store.sessions) || store.sessions.length === 0) {
+    store.sessions = normalizeSessions(INITIAL_DATA.list);
     dirty = true;
   }
-
-  store.sessions = slim;
 }
 
-// Đường dự phòng: gộp kết quả đã chốt của API gốc vào danh sách phiên (đã chuẩn hóa).
+function rememberSessions(incoming) {
+  seedSessions();
+
+  const map = new Map();
+  for (const item of store.sessions) map.set(item.id, item);
+  const prevLatest = store.sessions.length ? store.sessions[store.sessions.length - 1].id : 0;
+  const prevCount = store.sessions.length;
+  for (const item of incoming) map.set(item.id, item);
+
+  let merged = Array.from(map.values()).sort((a, b) => a.id - b.id);
+  if (merged.length > MAX_SESSIONS) merged = merged.slice(-MAX_SESSIONS);
+
+  if (merged.length !== prevCount || merged[merged.length - 1].id !== prevLatest) dirty = true;
+  store.sessions = merged;
+  return store.sessions;
+}
+
+// Đường dự phòng: gộp kết quả đã chốt của API gốc vào danh sách phiên (định dạng HTML).
 function mergeOutcomeIntoSessions(session) {
   const outcome = parseOutcome(session);
+  if (!outcome) return;
 
-  if (!outcome || store.sessions.some(item => Number(item.id) === outcome.sessionId)) {
-    return;
-  }
-
-  store.sessions.push({
+  rememberSessions([{
     id: outcome.sessionId,
-    dice: outcome.dice,
-    sum: outcome.total,
-    result: outcome.result === 'T' ? 'Tài' : 'Xỉu'
-  });
-  store.sessions.sort((a, b) => a.id - b.id);
-  store.sessions = store.sessions.slice(-MAX_SESSIONS);
-  dirty = true;
+    dices: outcome.dice,
+    point: outcome.total,
+    result: outcome.total >= 11 ? 'TAI' : 'XIU'
+  }]);
 }
 
 // Giống getLossStreak của HTML: đếm số phiên thua liên tiếp mới nhất trong lịch sử đối soát.
@@ -759,21 +674,21 @@ function settleObservation(sessionId, settled) {
 }
 
 // =========================================================================
-// processSessions của HTML — cùng thứ tự: chốt phiên chờ (ghi lịch sử đối soát), phân tích chuỗi
-// bằng analyzeChain, tạo dự đoán cho phiên kế tiếp (chỉ khi analysis.ready).
+// Chốt phiên chờ (ghi lịch sử đối soát) rồi dự đoán phiên kế tiếp bằng Markov-3 trên TOÀN BỘ phiên.
+// Chỉ mẫu VIP / SIÊU VIP mới có dự đoán; mẫu Thường thì bỏ qua phiên (CHỜ MẪU VIP).
 // =========================================================================
 function processNewSessions(sessionsIn) {
-  if (!sessionsIn || !sessionsIn.length) return null;
+  if (!sessionsIn || sessionsIn.length < 4) return null;
 
   const hyp = store.hyp;
-  const sessions = sessionsIn.slice(-120);
-  const latest = sessions[sessions.length - 1];
+  const latest = sessionsIn[sessionsIn.length - 1];
   const pending = hyp.pending;
 
   if (pending && latest.id >= pending.targetId) {
-    const settled = sessions.find(s => s.id === pending.targetId);
+    const settled = sessionsIn.find(s => s.id === pending.targetId);
 
     if (settled) {
+      const actualLabel = toViLabel(settled.result);
       const hist = hyp.history;
 
       if (!pending.skipped && !hist.some(h => h.phien === pending.targetId)) {
@@ -782,99 +697,72 @@ function processNewSessions(sessionsIn) {
           prediction: pending.prediction,
           confidence: pending.confidence,
           bridge: pending.bridge,
-          signal: pending.signal,
-          signalLevel: pending.signalLevel,
-          actual: settled.result,
-          win: settled.result === pending.prediction,
-          reversed: Boolean(pending.reversed)
+          tier: pending.tier,
+          pattern: pending.pattern,
+          actual: actualLabel,
+          win: actualLabel === pending.prediction
         });
         if (hist.length > 200) hist.length = 200;
-
-        const win = settled.result === pending.prediction;
-        if (pending.reversed) {
-          // Tay đảo bị sai -> quay lại bình thường. Tay đảo đúng -> tiếp tục đảo.
-          if (!win) {
-            hyp.reverseMode = false;
-            hyp.normalLosses = 0;
-          }
-        } else if (win) {
-          hyp.normalLosses = 0;
-        } else {
-          hyp.normalLosses += 1;
-          if (hyp.normalLosses >= REVERSE_AFTER_LOSSES) {
-            hyp.reverseMode = true;
-            hyp.normalLosses = 0;
-          }
-        }
       }
 
-      settleObservation(pending.targetId, settled);
+      settleObservation(pending.targetId, {
+        result: actualLabel,
+        dice: settled.dices,
+        sum: settled.point
+      });
     }
 
     hyp.pending = null;
     dirty = true;
   }
 
-  const analysis = analyzeChain(sessions, TABLE_TYPE);
+  const next = predictNext(sessionsIn);
   const nextId = latest.id + 1;
 
   if (!hyp.pending || hyp.pending.targetId !== nextId) {
-    if (analysis.ready) {
-      const reversed = hyp.reverseMode;
-      const finalPrediction = reversed
-        ? (analysis.predLabel === analysis.sides.a ? analysis.sides.b : analysis.sides.a)
-        : analysis.predLabel;
+    const isVip = next.tier === 'vip' || next.tier === 'super';
+    const tierLabel = next.tier === 'super' ? '★★ SIÊU VIP' : (next.tier === 'vip' ? '★ VIP' : 'Thường');
+    const stat = `${next.st.conf.toFixed(1)}% (T:${next.st.T} · X:${next.st.X} / ${next.st.total} lần)`;
 
+    if (isVip) {
       hyp.pending = {
         targetId: nextId,
-        prediction: finalPrediction,
-        confidence: analysis.confidence,
-        bridge: reversed ? `ĐẢO · ${analysis.signal}` : analysis.signal,
-        signal: analysis.signal,
-        signalLevel: analysis.signalLevel,
-        breakPredicted: analysis.breakNow,
-        reversed
+        prediction: toViLabel(next.pred),
+        confidence: Number(next.st.conf.toFixed(1)),
+        bridge: `${tierLabel} ${next.pattern}`,
+        tier: next.tier,
+        pattern: next.pattern
       };
       hyp.lastAnalysis = {
         targetId: nextId,
-        ready: true,
         skipped: false,
-        prediction: finalPrediction,
-        confidence: analysis.confidence,
-        reversed,
-        originalPrediction: analysis.predLabel,
-        signal: analysis.signal,
-        signalLevel: analysis.signalLevel,
-        breakProb: analysis.breakProb,
-        breakNow: analysis.breakNow,
-        curDir: analysis.curDirLabel,
-        curLen: analysis.curLen,
-        pattern: analysis.pattern.label || null,
-        trend: analysis.trendLabel,
-        stats: analysis.stats,
-        remain: analysis.remain,
-        why: analysis.why,
-        reason: reversed
-          ? `[ĐẢO NGƯỢC] Gãy ${REVERSE_AFTER_LOSSES} tay liên tiếp → đảo ${analysis.predLabel} thành ${finalPrediction}. (${analysis.why})`
-          : analysis.why,
-        extra: predictExtra(sessions)
+        tier: next.tier,
+        tierLabel,
+        pattern: next.pattern,
+        prediction: toViLabel(next.pred),
+        confidence: Number(next.st.conf.toFixed(1)),
+        xacSuatLichSu: { T: next.st.T, X: next.st.X, tong: next.st.total },
+        reason: `Mẫu ${next.pattern} (${tierLabel}) → ${toViLabel(next.pred)}. Xác suất lịch sử: ${stat}`
       };
     } else {
-      // HTML không tạo dự đoán khi chưa đủ dữ liệu (analysis.ready = false).
       hyp.pending = {
         targetId: nextId,
         prediction: null,
         confidence: null,
         skipped: true,
-        bridge: 'CHƯA ĐỦ DỮ LIỆU'
+        bridge: `THƯỜNG ${next.pattern} · CHỜ MẪU VIP`,
+        tier: next.tier,
+        pattern: next.pattern
       };
       hyp.lastAnalysis = {
         targetId: nextId,
-        ready: false,
         skipped: true,
+        tier: next.tier,
+        tierLabel,
+        pattern: next.pattern,
         prediction: null,
         confidence: null,
-        reason: analysis.message
+        reason: `Mẫu ${next.pattern} là mẫu Thường — chỉ dự đoán mẫu VIP / SIÊU VIP nên bỏ qua phiên này.`
       };
     }
 
@@ -882,8 +770,7 @@ function processNewSessions(sessionsIn) {
   }
 
   dirty = true;
-
-  return analysis;
+  return next;
 }
 
 async function fetchSource() {
@@ -952,9 +839,8 @@ async function syncOnce() {
     const fetched = await fetchHistoryList();
 
     if (fetched) {
-      sessions = fetched.sessions;
       sourceField = fetched.source;
-      rememberSessions(sessions);
+      sessions = rememberSessions(fetched.sessions);
     } else {
       // Dự phòng: gộp kết quả đã chốt từ API gốc vào danh sách đã lưu.
       const data = await fetchSource();
@@ -966,8 +852,8 @@ async function syncOnce() {
       sourceField = 'source.previous/current';
     }
 
-    if (sessions.length < 3) {
-      throw new Error('NO_SESSIONS: cần ít nhất 3 phiên để phân tích');
+    if (sessions.length < 4) {
+      throw new Error('NO_SESSIONS: cần ít nhất 4 phiên để phân tích');
     }
 
     const targetId = Number(sessions[sessions.length - 1].id) + 1;
@@ -996,7 +882,7 @@ async function syncOnce() {
         : null;
 
     store.lastSourceField = sourceField;
-    store.lastWindowSize = Math.min(120, sessions.length);
+    store.lastWindowSize = sessions.length;
     if (store.lastSourceSession !== targetId) dirty = true;
     store.lastSourceSession = targetId;
 
@@ -1054,7 +940,7 @@ async function migrateAlgorithm() {
 
   store.observations = [];
   store.predictions = [];
-  store.sessions = [];
+  store.sessions = normalizeSessions(INITIAL_DATA.list);
   store.hyp = freshHyp();
   store.lastSourceSession = null;
   store.algorithmVersion = ALGORITHM_VERSION;
@@ -1062,8 +948,29 @@ async function migrateAlgorithm() {
   await persistStore();
 
   console.log(
-    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: Chain Analysis Engine (TOOLN). Đã xóa sạch dữ liệu cũ.`
+    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: Markov-3 VIP (TXMD5). Đã xóa sạch dữ liệu cũ.`
   );
+}
+
+// KPI như renderAll của HTML: tỉ lệ đúng và gãy tối đa của Tất cả / VIP / Siêu VIP trên toàn bộ phiên.
+function markov3Summary() {
+  if (!Array.isArray(store.sessions) || store.sessions.length < 4) return null;
+
+  const { rows, wins, total, vipWins, vipTotal, superWins, superTotal } = computeAll(store.sessions);
+  const evalAll = rows.filter(r => r.hasPred);
+  const pct = (w, t) => (t ? `${(w / t * 100).toFixed(1)}%` : null);
+
+  return {
+    tat_ca: { dung: wins, tong: total, ty_le: pct(wins, total), gay_max: maxLoseOf(evalAll) },
+    vip: {
+      dung: vipWins, tong: vipTotal, ty_le: pct(vipWins, vipTotal),
+      gay_max: maxLoseOf(evalAll.filter(r => r.tier === 'vip' || r.tier === 'super'))
+    },
+    sieu_vip: {
+      dung: superWins, tong: superTotal, ty_le: pct(superWins, superTotal),
+      gay_max: maxLoseOf(evalAll.filter(r => r.tier === 'super'))
+    }
+  };
 }
 
 function sendJson(res, status, body) {
@@ -1124,14 +1031,13 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 200, {
       success: true,
-      thuat_toan: 'Chain Analysis Engine (TOOLN_TDAT2026) — hazard + pattern + trend',
+      thuat_toan: 'TXMD5 · Markov-3 VIP — chỉ dự đoán mẫu VIP / SIÊU VIP',
       tong: hist.length,
       dung: wins,
       sai: losses,
       ty_le: hist.length ? `${((wins / hist.length) * 100).toFixed(1)}%` : '0.0%',
       chuoi_thua_hien_tai: getLossStreak(),
-      che_do_hien_tai: store.hyp.reverseMode ? 'ĐẢO NGƯỢC' : 'BÌNH THƯỜNG',
-      quy_tac_dao: `Gãy ${REVERSE_AFTER_LOSSES} tay liên tiếp → từ tay kế tiếp đảo ngược cho tới khi một tay đảo bị sai, rồi dự đoán bình thường lại`,
+      markov3: markov3Summary(),
       so_phien_luu: store.sessions.length,
       nguon_du_lieu: store.lastSourceField || null,
       nguon_giong_html: store.lastSourceField === 'history.list',
@@ -1203,6 +1109,7 @@ const server = http.createServer(async (req, res) => {
 async function main() {
   await initStorage();
   await migrateAlgorithm();
+  seedSessions();
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Denius MD5 API listening on 0.0.0.0:${PORT}`);
@@ -1211,7 +1118,7 @@ async function main() {
   await syncOnce();
 
   console.log(
-    `Source polling interval: ${POLL_INTERVAL_MS}ms; Chain Analysis Engine; nguồn: history.list (dự phòng data.nextSession)`
+    `Source polling interval: ${POLL_INTERVAL_MS}ms; Markov-3 VIP; nguồn: history.list (dự phòng data.nextSession)`
   );
 
   setInterval(syncOnce, POLL_INTERVAL_MS).unref();
