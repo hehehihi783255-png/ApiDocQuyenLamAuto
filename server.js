@@ -19,138 +19,608 @@ const RELAY_URLS = [
 ];
 const ADMIN = '@DENIUS09';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
-const ALGORITHM_VERSION = 24;
-// QUY TẮC DUY NHẤT: gãy thông 4 tay -> tay thứ 5 bỏ qua phiên, từ tay thứ 6 dự đoán bình thường.
-const SKIP_AFTER_LOSSES = 4;
-
-// Số phiên tối đa giữ lại (HTML giữ toàn bộ; 60000 phiên ≈ vài tuần).
-const MAX_SESSIONS = 60000;
+const ALGORITHM_VERSION = 25;
+// Số ván tối đa giữ lại để dựng lại engine khi khởi động (engine đang chạy giữ toàn bộ như HTML).
+const MAX_SESSIONS = 3000;
 
 let dirty = false;
 
 // =========================================================================
-// TXMD5 · LIVE MONITOR & RISK ALERT v2 (601 phiên) — chép NGUYÊN VĂN từ file HTML:
-// INITIAL_DATA / labelVN / flip / erf / twoSidedPValue / normalizeSessions /
-// evalByFormula / evalNext / calcStatsForFormula. Cài đặt MẶC ĐỊNH của HTML:
-// activeFormula = 'd1' (d₁×d₂×d₃ ≥ K), thresholdK = 28, alertThreshold = 3.
-// Các hàm đọc sessions / activeFormula / thresholdK từ closure của createMonitor(sessions).
+// AI SMART 2.0 · SIÊU LÕI v4 (Multi-Scale Auto-Meta + Online Temperature Calibration) — chép NGUYÊN VĂN
+// từ file HTML: clamp / sigmoid / round4 / entropy / LZ / runs-Z / autocorrelation / BOCPDAndCUSUM /
+// PROFILES / 10 chuyên gia / AISmart2SuperCore / AISmart2MetaBrain. Cài đặt MẶC ĐỊNH của HTML:
+// activeProfile = 'auto' (AISmart2MetaBrain, 3 engine conservative + balanced + agile), No-Skip.
 // Không còn thuật toán hay quy tắc cũ nào.
 // =========================================================================
-    const INITIAL_DATA = {"list":[{"id":7213627,"resultTruyenThong":"TAI","dices":[6,1,5],"point":12},{"id":7213626,"resultTruyenThong":"XIU","dices":[1,6,1],"point":8},{"id":7213625,"resultTruyenThong":"XIU","dices":[3,5,1],"point":9},{"id":7213624,"resultTruyenThong":"TAI","dices":[5,2,5],"point":12},{"id":7213623,"resultTruyenThong":"XIU","dices":[5,4,1],"point":10},{"id":7213622,"resultTruyenThong":"TAI","dices":[5,4,4],"point":13},{"id":7213621,"resultTruyenThong":"TAI","dices":[4,5,2],"point":11},{"id":7213620,"resultTruyenThong":"XIU","dices":[1,1,3],"point":5},{"id":7213619,"resultTruyenThong":"TAI","dices":[6,2,6],"point":14},{"id":7213618,"resultTruyenThong":"TAI","dices":[6,1,5],"point":12},{"id":7213617,"resultTruyenThong":"XIU","dices":[1,1,3],"point":5},{"id":7213616,"resultTruyenThong":"TAI","dices":[6,6,1],"point":13},{"id":7213615,"resultTruyenThong":"TAI","dices":[6,2,5],"point":13},{"id":7213614,"resultTruyenThong":"XIU","dices":[1,4,3],"point":8},{"id":7213613,"resultTruyenThong":"XIU","dices":[2,1,4],"point":7},{"id":7213612,"resultTruyenThong":"TAI","dices":[5,5,5],"point":15},{"id":7213611,"resultTruyenThong":"TAI","dices":[2,6,3],"point":11},{"id":7213610,"resultTruyenThong":"TAI","dices":[6,1,6],"point":13},{"id":7213609,"resultTruyenThong":"TAI","dices":[4,5,6],"point":15},{"id":7213608,"resultTruyenThong":"TAI","dices":[3,5,3],"point":11},{"id":7213607,"resultTruyenThong":"TAI","dices":[6,6,3],"point":15},{"id":7213606,"resultTruyenThong":"XIU","dices":[1,3,4],"point":8},{"id":7213605,"resultTruyenThong":"TAI","dices":[5,2,5],"point":12},{"id":7213604,"resultTruyenThong":"XIU","dices":[1,2,2],"point":5},{"id":7213603,"resultTruyenThong":"XIU","dices":[2,5,1],"point":8},{"id":7213602,"resultTruyenThong":"TAI","dices":[4,1,6],"point":11},{"id":7213601,"resultTruyenThong":"XIU","dices":[1,3,3],"point":7},{"id":7213600,"resultTruyenThong":"XIU","dices":[5,2,2],"point":9},{"id":7213599,"resultTruyenThong":"XIU","dices":[2,1,5],"point":8},{"id":7213598,"resultTruyenThong":"XIU","dices":[3,1,5],"point":9},{"id":7213597,"resultTruyenThong":"TAI","dices":[6,3,4],"point":13},{"id":7213596,"resultTruyenThong":"TAI","dices":[6,3,6],"point":15},{"id":7213595,"resultTruyenThong":"TAI","dices":[4,3,4],"point":11},{"id":7213594,"resultTruyenThong":"XIU","dices":[1,1,6],"point":8},{"id":7213593,"resultTruyenThong":"TAI","dices":[3,5,5],"point":13},{"id":7213592,"resultTruyenThong":"XIU","dices":[3,1,1],"point":5},{"id":7213591,"resultTruyenThong":"XIU","dices":[1,5,3],"point":9},{"id":7213590,"resultTruyenThong":"TAI","dices":[5,2,4],"point":11},{"id":7213589,"resultTruyenThong":"XIU","dices":[1,1,3],"point":5},{"id":7213588,"resultTruyenThong":"TAI","dices":[6,3,4],"point":13},{"id":7213587,"resultTruyenThong":"TAI","dices":[5,2,5],"point":12},{"id":7213586,"resultTruyenThong":"XIU","dices":[2,2,5],"point":9},{"id":7213585,"resultTruyenThong":"XIU","dices":[3,1,5],"point":9},{"id":7213584,"resultTruyenThong":"TAI","dices":[6,6,5],"point":17},{"id":7213583,"resultTruyenThong":"XIU","dices":[1,6,1],"point":8},{"id":7213582,"resultTruyenThong":"TAI","dices":[2,4,5],"point":11},{"id":7213581,"resultTruyenThong":"XIU","dices":[3,2,4],"point":9},{"id":7213580,"resultTruyenThong":"XIU","dices":[3,3,3],"point":9},{"id":7213579,"resultTruyenThong":"XIU","dices":[2,1,2],"point":5},{"id":7213578,"resultTruyenThong":"XIU","dices":[2,4,2],"point":8},{"id":7213577,"resultTruyenThong":"TAI","dices":[4,6,1],"point":11},{"id":7213576,"resultTruyenThong":"XIU","dices":[1,3,4],"point":8},{"id":7213575,"resultTruyenThong":"XIU","dices":[2,1,1],"point":4},{"id":7213574,"resultTruyenThong":"TAI","dices":[4,6,1],"point":11},{"id":7213573,"resultTruyenThong":"TAI","dices":[1,4,6],"point":11},{"id":7213572,"resultTruyenThong":"XIU","dices":[2,1,6],"point":9},{"id":7213571,"resultTruyenThong":"TAI","dices":[2,6,5],"point":13},{"id":7213570,"resultTruyenThong":"XIU","dices":[2,1,2],"point":5},{"id":7213569,"resultTruyenThong":"TAI","dices":[4,6,3],"point":13},{"id":7213568,"resultTruyenThong":"TAI","dices":[3,6,3],"point":12},{"id":7213567,"resultTruyenThong":"TAI","dices":[5,4,2],"point":11},{"id":7213566,"resultTruyenThong":"TAI","dices":[4,5,6],"point":15},{"id":7213565,"resultTruyenThong":"TAI","dices":[6,6,5],"point":17},{"id":7213564,"resultTruyenThong":"TAI","dices":[4,5,5],"point":14},{"id":7213563,"resultTruyenThong":"TAI","dices":[5,3,5],"point":13},{"id":7213562,"resultTruyenThong":"XIU","dices":[4,3,3],"point":10},{"id":7213561,"resultTruyenThong":"TAI","dices":[5,1,5],"point":11},{"id":7213560,"resultTruyenThong":"TAI","dices":[1,6,6],"point":13},{"id":7213559,"resultTruyenThong":"XIU","dices":[3,5,2],"point":10},{"id":7213558,"resultTruyenThong":"XIU","dices":[5,1,4],"point":10},{"id":7213557,"resultTruyenThong":"TAI","dices":[5,2,6],"point":13},{"id":7213556,"resultTruyenThong":"TAI","dices":[4,2,6],"point":12},{"id":7213555,"resultTruyenThong":"XIU","dices":[4,2,3],"point":9},{"id":7213554,"resultTruyenThong":"TAI","dices":[4,5,3],"point":12},{"id":7213553,"resultTruyenThong":"XIU","dices":[2,6,1],"point":9},{"id":7213552,"resultTruyenThong":"XIU","dices":[2,3,3],"point":8},{"id":7213551,"resultTruyenThong":"TAI","dices":[3,5,5],"point":13},{"id":7213550,"resultTruyenThong":"TAI","dices":[4,4,5],"point":13},{"id":7213549,"resultTruyenThong":"TAI","dices":[4,5,3],"point":12},{"id":7213548,"resultTruyenThong":"XIU","dices":[3,2,2],"point":7},{"id":7213547,"resultTruyenThong":"XIU","dices":[1,2,1],"point":4},{"id":7213546,"resultTruyenThong":"XIU","dices":[1,2,5],"point":8},{"id":7213545,"resultTruyenThong":"XIU","dices":[2,4,1],"point":7},{"id":7213544,"resultTruyenThong":"TAI","dices":[5,5,2],"point":12},{"id":7213543,"resultTruyenThong":"TAI","dices":[5,5,2],"point":12},{"id":7213542,"resultTruyenThong":"TAI","dices":[5,3,3],"point":11},{"id":7213541,"resultTruyenThong":"XIU","dices":[2,2,4],"point":8},{"id":7213540,"resultTruyenThong":"TAI","dices":[4,2,6],"point":12},{"id":7213539,"resultTruyenThong":"XIU","dices":[4,1,2],"point":7},{"id":7213538,"resultTruyenThong":"XIU","dices":[3,2,5],"point":10},{"id":7213537,"resultTruyenThong":"XIU","dices":[5,1,4],"point":10},{"id":7213536,"resultTruyenThong":"XIU","dices":[1,1,6],"point":8},{"id":7213535,"resultTruyenThong":"TAI","dices":[5,3,5],"point":13},{"id":7213534,"resultTruyenThong":"XIU","dices":[6,1,1],"point":8},{"id":7213533,"resultTruyenThong":"TAI","dices":[5,6,5],"point":16},{"id":7213532,"resultTruyenThong":"TAI","dices":[6,3,2],"point":11},{"id":7213531,"resultTruyenThong":"XIU","dices":[5,2,1],"point":8},{"id":7213530,"resultTruyenThong":"XIU","dices":[3,1,5],"point":9},{"id":7213529,"resultTruyenThong":"XIU","dices":[1,1,4],"point":6},{"id":7213528,"resultTruyenThong":"XIU","dices":[1,3,6],"point":10},{"id":7213527,"resultTruyenThong":"TAI","dices":[3,2,6],"point":11},{"id":7213526,"resultTruyenThong":"TAI","dices":[1,6,5],"point":12},{"id":7213525,"resultTruyenThong":"XIU","dices":[3,3,4],"point":10},{"id":7213524,"resultTruyenThong":"TAI","dices":[3,6,3],"point":12},{"id":7213523,"resultTruyenThong":"XIU","dices":[2,3,1],"point":6},{"id":7213522,"resultTruyenThong":"XIU","dices":[1,5,1],"point":7},{"id":7213521,"resultTruyenThong":"TAI","dices":[4,5,4],"point":13},{"id":7213520,"resultTruyenThong":"XIU","dices":[3,5,2],"point":10},{"id":7213519,"resultTruyenThong":"XIU","dices":[3,1,3],"point":7},{"id":7213518,"resultTruyenThong":"TAI","dices":[5,6,5],"point":16},{"id":7213517,"resultTruyenThong":"TAI","dices":[6,5,5],"point":16},{"id":7213516,"resultTruyenThong":"TAI","dices":[4,6,4],"point":14},{"id":7213515,"resultTruyenThong":"XIU","dices":[2,3,4],"point":9},{"id":7213514,"resultTruyenThong":"TAI","dices":[3,6,5],"point":14},{"id":7213513,"resultTruyenThong":"TAI","dices":[5,5,3],"point":13},{"id":7213512,"resultTruyenThong":"XIU","dices":[2,5,3],"point":10},{"id":7213511,"resultTruyenThong":"TAI","dices":[5,2,6],"point":13},{"id":7213510,"resultTruyenThong":"TAI","dices":[6,3,2],"point":11},{"id":7213509,"resultTruyenThong":"XIU","dices":[3,6,1],"point":10},{"id":7213508,"resultTruyenThong":"XIU","dices":[1,1,3],"point":5},{"id":7213507,"resultTruyenThong":"XIU","dices":[1,6,2],"point":9},{"id":7213506,"resultTruyenThong":"XIU","dices":[3,2,3],"point":8},{"id":7213505,"resultTruyenThong":"XIU","dices":[1,3,1],"point":5},{"id":7213504,"resultTruyenThong":"TAI","dices":[5,2,4],"point":11},{"id":7213503,"resultTruyenThong":"TAI","dices":[3,6,3],"point":12},{"id":7213502,"resultTruyenThong":"TAI","dices":[3,5,6],"point":14},{"id":7213501,"resultTruyenThong":"XIU","dices":[5,1,2],"point":8},{"id":7213500,"resultTruyenThong":"TAI","dices":[4,3,4],"point":11},{"id":7213499,"resultTruyenThong":"XIU","dices":[5,3,1],"point":9},{"id":7213498,"resultTruyenThong":"XIU","dices":[3,1,6],"point":10},{"id":7213497,"resultTruyenThong":"XIU","dices":[4,3,1],"point":8},{"id":7213496,"resultTruyenThong":"XIU","dices":[3,2,3],"point":8},{"id":7213495,"resultTruyenThong":"XIU","dices":[1,2,1],"point":4},{"id":7213494,"resultTruyenThong":"XIU","dices":[1,5,1],"point":7},{"id":7213493,"resultTruyenThong":"XIU","dices":[2,3,1],"point":6},{"id":7213492,"resultTruyenThong":"XIU","dices":[2,4,4],"point":10},{"id":7213491,"resultTruyenThong":"XIU","dices":[1,2,5],"point":8},{"id":7213490,"resultTruyenThong":"TAI","dices":[5,5,6],"point":16},{"id":7213489,"resultTruyenThong":"XIU","dices":[1,3,4],"point":8},{"id":7213488,"resultTruyenThong":"TAI","dices":[4,1,6],"point":11},{"id":7213487,"resultTruyenThong":"TAI","dices":[6,2,4],"point":12},{"id":7213486,"resultTruyenThong":"TAI","dices":[4,3,6],"point":13},{"id":7213485,"resultTruyenThong":"XIU","dices":[2,2,2],"point":6},{"id":7213484,"resultTruyenThong":"TAI","dices":[6,4,2],"point":12},{"id":7213483,"resultTruyenThong":"TAI","dices":[6,6,4],"point":16},{"id":7213482,"resultTruyenThong":"TAI","dices":[2,4,6],"point":12},{"id":7213481,"resultTruyenThong":"TAI","dices":[3,5,4],"point":12},{"id":7213480,"resultTruyenThong":"TAI","dices":[6,3,6],"point":15},{"id":7213479,"resultTruyenThong":"TAI","dices":[6,6,6],"point":18},{"id":7213478,"resultTruyenThong":"TAI","dices":[5,5,3],"point":13},{"id":7213477,"resultTruyenThong":"XIU","dices":[5,3,2],"point":10},{"id":7213476,"resultTruyenThong":"XIU","dices":[2,1,1],"point":4},{"id":7213475,"resultTruyenThong":"TAI","dices":[5,6,1],"point":12},{"id":7213474,"resultTruyenThong":"TAI","dices":[5,5,4],"point":14},{"id":7213473,"resultTruyenThong":"XIU","dices":[2,6,2],"point":10},{"id":7213472,"resultTruyenThong":"XIU","dices":[5,2,2],"point":9},{"id":7213471,"resultTruyenThong":"TAI","dices":[3,4,5],"point":12},{"id":7213470,"resultTruyenThong":"XIU","dices":[1,5,2],"point":8},{"id":7213469,"resultTruyenThong":"XIU","dices":[3,4,1],"point":8},{"id":7213468,"resultTruyenThong":"XIU","dices":[6,3,1],"point":10},{"id":7213467,"resultTruyenThong":"XIU","dices":[3,1,5],"point":9},{"id":7213466,"resultTruyenThong":"TAI","dices":[4,2,5],"point":11},{"id":7213465,"resultTruyenThong":"TAI","dices":[4,2,5],"point":11},{"id":7213464,"resultTruyenThong":"TAI","dices":[6,1,5],"point":12},{"id":7213463,"resultTruyenThong":"TAI","dices":[4,5,6],"point":15},{"id":7213462,"resultTruyenThong":"TAI","dices":[3,3,6],"point":12},{"id":7213461,"resultTruyenThong":"XIU","dices":[1,5,2],"point":8},{"id":7213460,"resultTruyenThong":"XIU","dices":[2,4,3],"point":9},{"id":7213459,"resultTruyenThong":"TAI","dices":[3,6,5],"point":14},{"id":7213458,"resultTruyenThong":"TAI","dices":[4,2,5],"point":11},{"id":7213457,"resultTruyenThong":"TAI","dices":[3,2,6],"point":11},{"id":7213456,"resultTruyenThong":"XIU","dices":[1,4,4],"point":9},{"id":7213455,"resultTruyenThong":"TAI","dices":[5,6,5],"point":16},{"id":7213454,"resultTruyenThong":"TAI","dices":[3,6,4],"point":13},{"id":7213453,"resultTruyenThong":"TAI","dices":[5,5,6],"point":16},{"id":7213452,"resultTruyenThong":"TAI","dices":[3,5,3],"point":11},{"id":7213451,"resultTruyenThong":"TAI","dices":[5,5,1],"point":11},{"id":7213450,"resultTruyenThong":"XIU","dices":[1,6,2],"point":9},{"id":7213449,"resultTruyenThong":"TAI","dices":[5,4,3],"point":12},{"id":7213448,"resultTruyenThong":"TAI","dices":[5,3,6],"point":14},{"id":7213447,"resultTruyenThong":"XIU","dices":[4,1,1],"point":6},{"id":7213446,"resultTruyenThong":"XIU","dices":[2,4,4],"point":10},{"id":7213445,"resultTruyenThong":"TAI","dices":[5,2,5],"point":12},{"id":7213444,"resultTruyenThong":"TAI","dices":[6,3,5],"point":14},{"id":7213443,"resultTruyenThong":"TAI","dices":[3,3,5],"point":11},{"id":7213442,"resultTruyenThong":"TAI","dices":[6,2,4],"point":12},{"id":7213441,"resultTruyenThong":"XIU","dices":[3,5,2],"point":10},{"id":7213440,"resultTruyenThong":"XIU","dices":[2,5,1],"point":8},{"id":7213439,"resultTruyenThong":"TAI","dices":[5,6,4],"point":15},{"id":7213438,"resultTruyenThong":"XIU","dices":[5,2,3],"point":10},{"id":7213437,"resultTruyenThong":"TAI","dices":[2,6,4],"point":12},{"id":7213436,"resultTruyenThong":"XIU","dices":[5,1,3],"point":9},{"id":7213435,"resultTruyenThong":"TAI","dices":[3,5,6],"point":14},{"id":7213434,"resultTruyenThong":"TAI","dices":[4,5,6],"point":15},{"id":7213433,"resultTruyenThong":"TAI","dices":[6,2,6],"point":14},{"id":7213432,"resultTruyenThong":"XIU","dices":[1,3,1],"point":5},{"id":7213431,"resultTruyenThong":"TAI","dices":[4,5,5],"point":14},{"id":7213430,"resultTruyenThong":"TAI","dices":[4,6,3],"point":13},{"id":7213429,"resultTruyenThong":"TAI","dices":[5,2,5],"point":12},{"id":7213428,"resultTruyenThong":"XIU","dices":[4,5,1],"point":10},{"id":7213427,"resultTruyenThong":"TAI","dices":[6,6,4],"point":16},{"id":7213426,"resultTruyenThong":"TAI","dices":[3,4,6],"point":13},{"id":7213425,"resultTruyenThong":"TAI","dices":[6,1,4],"point":11},{"id":7213424,"resultTruyenThong":"TAI","dices":[5,2,6],"point":13},{"id":7213423,"resultTruyenThong":"TAI","dices":[6,4,2],"point":12},{"id":7213422,"resultTruyenThong":"TAI","dices":[5,4,2],"point":11},{"id":7213421,"resultTruyenThong":"TAI","dices":[6,4,3],"point":13},{"id":7213420,"resultTruyenThong":"XIU","dices":[4,1,5],"point":10},{"id":7213419,"resultTruyenThong":"TAI","dices":[4,3,6],"point":13},{"id":7213418,"resultTruyenThong":"TAI","dices":[5,5,5],"point":15},{"id":7211232,"resultTruyenThong":"XIU","dices":[1,2,2],"point":5},{"id":7211231,"resultTruyenThong":"TAI","dices":[4,6,3],"point":13},{"id":7211230,"resultTruyenThong":"TAI","dices":[6,5,5],"point":16},{"id":7211229,"resultTruyenThong":"TAI","dices":[6,4,1],"point":11},{"id":7211228,"resultTruyenThong":"TAI","dices":[5,6,3],"point":14},{"id":7211227,"resultTruyenThong":"XIU","dices":[2,3,5],"point":10},{"id":7211226,"resultTruyenThong":"XIU","dices":[4,2,1],"point":7},{"id":7211225,"resultTruyenThong":"XIU","dices":[1,2,1],"point":4},{"id":7211224,"resultTruyenThong":"TAI","dices":[6,3,5],"point":14},{"id":7211223,"resultTruyenThong":"TAI","dices":[6,5,6],"point":17},{"id":7211222,"resultTruyenThong":"XIU","dices":[2,3,5],"point":10},{"id":7211221,"resultTruyenThong":"TAI","dices":[4,4,4],"point":12},{"id":7211220,"resultTruyenThong":"TAI","dices":[5,1,6],"point":12},{"id":7211219,"resultTruyenThong":"XIU","dices":[1,4,2],"point":7},{"id":7211218,"resultTruyenThong":"XIU","dices":[5,4,1],"point":10},{"id":7211217,"resultTruyenThong":"TAI","dices":[4,1,6],"point":11},{"id":7211216,"resultTruyenThong":"XIU","dices":[3,2,1],"point":6},{"id":7211215,"resultTruyenThong":"TAI","dices":[5,3,6],"point":14},{"id":7211214,"resultTruyenThong":"TAI","dices":[5,4,5],"point":14},{"id":7211213,"resultTruyenThong":"XIU","dices":[5,1,4],"point":10},{"id":7211212,"resultTruyenThong":"XIU","dices":[5,2,3],"point":10},{"id":7211211,"resultTruyenThong":"TAI","dices":[6,3,3],"point":12},{"id":7211210,"resultTruyenThong":"XIU","dices":[2,2,1],"point":5},{"id":7211209,"resultTruyenThong":"XIU","dices":[3,1,1],"point":5},{"id":7211208,"resultTruyenThong":"TAI","dices":[5,4,4],"point":13},{"id":7211207,"resultTruyenThong":"TAI","dices":[3,2,6],"point":11},{"id":7211206,"resultTruyenThong":"TAI","dices":[4,4,6],"point":14},{"id":7211205,"resultTruyenThong":"TAI","dices":[1,6,5],"point":12},{"id":7211204,"resultTruyenThong":"TAI","dices":[6,1,5],"point":12},{"id":7211203,"resultTruyenThong":"TAI","dices":[3,5,4],"point":12},{"id":7211202,"resultTruyenThong":"TAI","dices":[5,6,6],"point":17},{"id":7211201,"resultTruyenThong":"TAI","dices":[5,3,4],"point":12},{"id":7211200,"resultTruyenThong":"TAI","dices":[3,5,6],"point":14},{"id":7211199,"resultTruyenThong":"XIU","dices":[3,3,4],"point":10},{"id":7211198,"resultTruyenThong":"TAI","dices":[2,4,6],"point":12},{"id":7211197,"resultTruyenThong":"TAI","dices":[6,2,5],"point":13},{"id":7211196,"resultTruyenThong":"TAI","dices":[5,6,5],"point":16},{"id":7211195,"resultTruyenThong":"TAI","dices":[2,6,3],"point":11},{"id":7211194,"resultTruyenThong":"TAI","dices":[4,1,6],"point":11},{"id":7211193,"resultTruyenThong":"TAI","dices":[5,5,4],"point":14},{"id":7211192,"resultTruyenThong":"TAI","dices":[5,4,5],"point":14},{"id":7211191,"resultTruyenThong":"XIU","dices":[6,1,2],"point":9},{"id":7211190,"resultTruyenThong":"TAI","dices":[4,2,6],"point":12},{"id":7211189,"resultTruyenThong":"XIU","dices":[3,3,3],"point":9},{"id":7211188,"resultTruyenThong":"TAI","dices":[6,3,6],"point":15},{"id":7211187,"resultTruyenThong":"TAI","dices":[4,5,6],"point":15},{"id":7211186,"resultTruyenThong":"TAI","dices":[4,6,6],"point":16},{"id":7211185,"resultTruyenThong":"TAI","dices":[4,5,2],"point":11},{"id":7211184,"resultTruyenThong":"XIU","dices":[4,2,4],"point":10},{"id":7211183,"resultTruyenThong":"XIU","dices":[2,6,1],"point":9},{"id":7211182,"resultTruyenThong":"TAI","dices":[4,3,5],"point":12},{"id":7211181,"resultTruyenThong":"XIU","dices":[3,4,2],"point":9},{"id":7211180,"resultTruyenThong":"TAI","dices":[2,6,4],"point":12},{"id":7211179,"resultTruyenThong":"TAI","dices":[5,6,2],"point":13},{"id":7211178,"resultTruyenThong":"TAI","dices":[1,6,4],"point":11},{"id":7211177,"resultTruyenThong":"TAI","dices":[4,6,2],"point":12},{"id":7211176,"resultTruyenThong":"XIU","dices":[2,4,2],"point":8},{"id":7211175,"resultTruyenThong":"TAI","dices":[5,6,3],"point":14},{"id":7211174,"resultTruyenThong":"TAI","dices":[1,4,6],"point":11},{"id":7211173,"resultTruyenThong":"TAI","dices":[6,1,5],"point":12},{"id":7211172,"resultTruyenThong":"TAI","dices":[6,2,4],"point":12},{"id":7211171,"resultTruyenThong":"XIU","dices":[2,6,2],"point":10},{"id":7211170,"resultTruyenThong":"TAI","dices":[3,6,6],"point":15},{"id":7211169,"resultTruyenThong":"TAI","dices":[3,4,6],"point":13},{"id":7211168,"resultTruyenThong":"TAI","dices":[5,5,4],"point":14},{"id":7211167,"resultTruyenThong":"TAI","dices":[6,3,5],"point":14},{"id":7211166,"resultTruyenThong":"XIU","dices":[5,4,1],"point":10},{"id":7211165,"resultTruyenThong":"TAI","dices":[6,3,4],"point":13},{"id":7211164,"resultTruyenThong":"TAI","dices":[3,4,5],"point":12},{"id":7211163,"resultTruyenThong":"XIU","dices":[2,4,2],"point":8},{"id":7211162,"resultTruyenThong":"TAI","dices":[5,6,1],"point":12},{"id":7211161,"resultTruyenThong":"TAI","dices":[1,5,5],"point":11},{"id":7211160,"resultTruyenThong":"XIU","dices":[3,3,1],"point":7},{"id":7211159,"resultTruyenThong":"TAI","dices":[5,5,4],"point":14},{"id":7211158,"resultTruyenThong":"TAI","dices":[6,5,3],"point":14},{"id":7211157,"resultTruyenThong":"XIU","dices":[5,1,2],"point":8},{"id":7211156,"resultTruyenThong":"XIU","dices":[1,1,3],"point":5},{"id":7211155,"resultTruyenThong":"XIU","dices":[1,2,1],"point":4},{"id":7211154,"resultTruyenThong":"TAI","dices":[6,3,6],"point":15},{"id":7211153,"resultTruyenThong":"XIU","dices":[4,4,2],"point":10},{"id":7211152,"resultTruyenThong":"XIU","dices":[4,2,4],"point":10},{"id":7211151,"resultTruyenThong":"TAI","dices":[6,6,5],"point":17},{"id":7211150,"resultTruyenThong":"TAI","dices":[3,2,6],"point":11},{"id":7211149,"resultTruyenThong":"XIU","dices":[2,2,3],"point":7},{"id":7211148,"resultTruyenThong":"XIU","dices":[2,3,5],"point":10},{"id":7211147,"resultTruyenThong":"TAI","dices":[4,3,6],"point":13},{"id":7211146,"resultTruyenThong":"XIU","dices":[3,1,2],"point":6},{"id":7211145,"resultTruyenThong":"TAI","dices":[6,2,4],"point":12},{"id":7211144,"resultTruyenThong":"TAI","dices":[5,3,3],"point":11},{"id":7211143,"resultTruyenThong":"XIU","dices":[1,2,1],"point":4},{"id":7211142,"resultTruyenThong":"TAI","dices":[6,4,3],"point":13},{"id":7211141,"resultTruyenThong":"XIU","dices":[3,1,1],"point":5},{"id":7211140,"resultTruyenThong":"XIU","dices":[3,2,3],"point":8},{"id":7211139,"resultTruyenThong":"TAI","dices":[4,5,6],"point":15},{"id":7211138,"resultTruyenThong":"TAI","dices":[5,2,4],"point":11},{"id":7211137,"resultTruyenThong":"XIU","dices":[1,2,1],"point":4},{"id":7211136,"resultTruyenThong":"XIU","dices":[2,2,5],"point":9},{"id":7211135,"resultTruyenThong":"XIU","dices":[1,2,2],"point":5},{"id":7211134,"resultTruyenThong":"XIU","dices":[6,1,1],"point":8},{"id":7211133,"resultTruyenThong":"XIU","dices":[2,2,2],"point":6},{"id":7211132,"resultTruyenThong":"XIU","dices":[1,4,5],"point":10},{"id":7211131,"resultTruyenThong":"XIU","dices":[2,2,4],"point":8},{"id":7211130,"resultTruyenThong":"XIU","dices":[2,1,3],"point":6},{"id":7211129,"resultTruyenThong":"TAI","dices":[6,1,6],"point":13},{"id":7211128,"resultTruyenThong":"XIU","dices":[2,6,1],"point":9},{"id":7211127,"resultTruyenThong":"XIU","dices":[1,6,2],"point":9},{"id":7211126,"resultTruyenThong":"XIU","dices":[2,2,1],"point":5},{"id":7211125,"resultTruyenThong":"XIU","dices":[4,4,2],"point":10},{"id":7211124,"resultTruyenThong":"XIU","dices":[5,3,2],"point":10},{"id":7211123,"resultTruyenThong":"TAI","dices":[2,6,3],"point":11},{"id":7211122,"resultTruyenThong":"TAI","dices":[4,1,6],"point":11},{"id":7211121,"resultTruyenThong":"XIU","dices":[2,2,1],"point":5},{"id":7211120,"resultTruyenThong":"XIU","dices":[6,2,1],"point":9},{"id":7211119,"resultTruyenThong":"XIU","dices":[2,3,2],"point":7},{"id":7211118,"resultTruyenThong":"TAI","dices":[4,6,6],"point":16},{"id":7211117,"resultTruyenThong":"TAI","dices":[4,5,3],"point":12},{"id":7211116,"resultTruyenThong":"XIU","dices":[3,5,2],"point":10},{"id":7211115,"resultTruyenThong":"XIU","dices":[1,6,2],"point":9},{"id":7211114,"resultTruyenThong":"XIU","dices":[3,3,1],"point":7},{"id":7211113,"resultTruyenThong":"XIU","dices":[1,3,4],"point":8},{"id":7211112,"resultTruyenThong":"TAI","dices":[5,2,6],"point":13},{"id":7211111,"resultTruyenThong":"TAI","dices":[5,5,3],"point":13},{"id":7211110,"resultTruyenThong":"TAI","dices":[1,5,6],"point":12},{"id":7211109,"resultTruyenThong":"TAI","dices":[1,6,6],"point":13},{"id":7211108,"resultTruyenThong":"XIU","dices":[6,3,1],"point":10},{"id":7211107,"resultTruyenThong":"XIU","dices":[2,6,1],"point":9},{"id":7211106,"resultTruyenThong":"XIU","dices":[5,4,1],"point":10},{"id":7211105,"resultTruyenThong":"XIU","dices":[1,2,2],"point":5},{"id":7211104,"resultTruyenThong":"XIU","dices":[1,6,2],"point":9},{"id":7211103,"resultTruyenThong":"TAI","dices":[6,2,6],"point":14},{"id":7211102,"resultTruyenThong":"XIU","dices":[6,1,3],"point":10},{"id":7211101,"resultTruyenThong":"XIU","dices":[1,4,5],"point":10},{"id":7211100,"resultTruyenThong":"XIU","dices":[2,4,2],"point":8},{"id":7211099,"resultTruyenThong":"XIU","dices":[3,2,2],"point":7},{"id":7211098,"resultTruyenThong":"TAI","dices":[4,5,5],"point":14},{"id":7211097,"resultTruyenThong":"TAI","dices":[3,5,6],"point":14},{"id":7211096,"resultTruyenThong":"TAI","dices":[6,3,6],"point":15},{"id":7211095,"resultTruyenThong":"XIU","dices":[1,6,3],"point":10},{"id":7211094,"resultTruyenThong":"TAI","dices":[2,5,6],"point":13},{"id":7211093,"resultTruyenThong":"XIU","dices":[4,3,2],"point":9},{"id":7211092,"resultTruyenThong":"XIU","dices":[1,3,5],"point":9},{"id":7211091,"resultTruyenThong":"TAI","dices":[4,4,3],"point":11},{"id":7211090,"resultTruyenThong":"TAI","dices":[3,6,3],"point":12},{"id":7211089,"resultTruyenThong":"XIU","dices":[2,3,4],"point":9},{"id":7211088,"resultTruyenThong":"TAI","dices":[6,1,4],"point":11},{"id":7211087,"resultTruyenThong":"TAI","dices":[5,6,2],"point":13},{"id":7211086,"resultTruyenThong":"TAI","dices":[3,3,6],"point":12},{"id":7211085,"resultTruyenThong":"TAI","dices":[3,6,6],"point":15},{"id":7211084,"resultTruyenThong":"XIU","dices":[2,4,1],"point":7},{"id":7211083,"resultTruyenThong":"TAI","dices":[4,6,1],"point":11},{"id":7211082,"resultTruyenThong":"TAI","dices":[3,5,6],"point":14},{"id":7211081,"resultTruyenThong":"XIU","dices":[2,4,2],"point":8},{"id":7211080,"resultTruyenThong":"XIU","dices":[3,2,1],"point":6},{"id":7211079,"resultTruyenThong":"XIU","dices":[1,4,4],"point":9},{"id":7211078,"resultTruyenThong":"TAI","dices":[1,4,6],"point":11},{"id":7211077,"resultTruyenThong":"TAI","dices":[3,5,3],"point":11},{"id":7211076,"resultTruyenThong":"TAI","dices":[6,6,4],"point":16},{"id":7211075,"resultTruyenThong":"XIU","dices":[5,2,2],"point":9},{"id":7211074,"resultTruyenThong":"TAI","dices":[6,3,2],"point":11},{"id":7211073,"resultTruyenThong":"TAI","dices":[3,5,3],"point":11},{"id":7211072,"resultTruyenThong":"TAI","dices":[5,4,6],"point":15},{"id":7211071,"resultTruyenThong":"TAI","dices":[5,5,4],"point":14},{"id":7211070,"resultTruyenThong":"XIU","dices":[1,1,3],"point":5},{"id":7211069,"resultTruyenThong":"TAI","dices":[6,5,5],"point":16},{"id":7211068,"resultTruyenThong":"TAI","dices":[4,5,5],"point":14},{"id":7211067,"resultTruyenThong":"TAI","dices":[2,4,5],"point":11},{"id":7211066,"resultTruyenThong":"TAI","dices":[4,5,2],"point":11},{"id":7211065,"resultTruyenThong":"XIU","dices":[1,3,6],"point":10},{"id":7211064,"resultTruyenThong":"TAI","dices":[4,5,2],"point":11},{"id":7211063,"resultTruyenThong":"TAI","dices":[6,3,5],"point":14},{"id":7211062,"resultTruyenThong":"XIU","dices":[6,3,1],"point":10},{"id":7211061,"resultTruyenThong":"TAI","dices":[5,5,1],"point":11},{"id":7211060,"resultTruyenThong":"TAI","dices":[4,2,5],"point":11},{"id":7211059,"resultTruyenThong":"XIU","dices":[3,4,2],"point":9},{"id":7211058,"resultTruyenThong":"XIU","dices":[4,2,3],"point":9},{"id":7211057,"resultTruyenThong":"TAI","dices":[6,6,1],"point":13},{"id":7211056,"resultTruyenThong":"XIU","dices":[2,2,3],"point":7},{"id":7211055,"resultTruyenThong":"XIU","dices":[1,2,6],"point":9},{"id":7211054,"resultTruyenThong":"XIU","dices":[3,4,1],"point":8},{"id":7211053,"resultTruyenThong":"TAI","dices":[5,4,4],"point":13},{"id":7211052,"resultTruyenThong":"TAI","dices":[2,6,3],"point":11},{"id":7211051,"resultTruyenThong":"TAI","dices":[6,5,3],"point":14},{"id":7211050,"resultTruyenThong":"XIU","dices":[1,5,2],"point":8},{"id":7211049,"resultTruyenThong":"TAI","dices":[2,6,5],"point":13},{"id":7211048,"resultTruyenThong":"TAI","dices":[3,3,6],"point":12},{"id":7211047,"resultTruyenThong":"TAI","dices":[3,6,4],"point":13},{"id":7211046,"resultTruyenThong":"TAI","dices":[3,5,5],"point":13},{"id":7211045,"resultTruyenThong":"TAI","dices":[2,4,5],"point":11},{"id":7211044,"resultTruyenThong":"XIU","dices":[5,3,2],"point":10},{"id":7211043,"resultTruyenThong":"XIU","dices":[3,2,5],"point":10},{"id":7211042,"resultTruyenThong":"TAI","dices":[4,5,2],"point":11},{"id":7211041,"resultTruyenThong":"XIU","dices":[2,3,3],"point":8},{"id":7211040,"resultTruyenThong":"TAI","dices":[2,6,5],"point":13},{"id":7211039,"resultTruyenThong":"XIU","dices":[4,2,3],"point":9},{"id":7211038,"resultTruyenThong":"XIU","dices":[3,4,1],"point":8},{"id":7211037,"resultTruyenThong":"TAI","dices":[3,5,4],"point":12},{"id":7211036,"resultTruyenThong":"XIU","dices":[1,5,4],"point":10},{"id":7211035,"resultTruyenThong":"TAI","dices":[6,6,2],"point":14},{"id":7211034,"resultTruyenThong":"XIU","dices":[2,3,4],"point":9},{"id":7211033,"resultTruyenThong":"XIU","dices":[2,2,2],"point":6},{"id":7211032,"resultTruyenThong":"XIU","dices":[2,6,1],"point":9},{"id":7211031,"resultTruyenThong":"TAI","dices":[5,4,5],"point":14},{"id":7210146,"resultTruyenThong":"XIU","dices":[5,1,4],"point":10},{"id":7210145,"resultTruyenThong":"TAI","dices":[1,5,5],"point":11},{"id":7210144,"resultTruyenThong":"TAI","dices":[5,6,2],"point":13},{"id":7210143,"resultTruyenThong":"TAI","dices":[6,2,4],"point":12},{"id":7210142,"resultTruyenThong":"XIU","dices":[2,1,5],"point":8},{"id":7210141,"resultTruyenThong":"XIU","dices":[4,2,2],"point":8},{"id":7210140,"resultTruyenThong":"XIU","dices":[3,1,6],"point":10},{"id":7210139,"resultTruyenThong":"TAI","dices":[2,5,5],"point":12},{"id":7210138,"resultTruyenThong":"TAI","dices":[6,2,3],"point":11},{"id":7210137,"resultTruyenThong":"TAI","dices":[2,4,6],"point":12},{"id":7210136,"resultTruyenThong":"TAI","dices":[4,6,1],"point":11},{"id":7210135,"resultTruyenThong":"TAI","dices":[4,4,3],"point":11},{"id":7210134,"resultTruyenThong":"XIU","dices":[3,2,5],"point":10},{"id":7210133,"resultTruyenThong":"TAI","dices":[3,4,6],"point":13},{"id":7210132,"resultTruyenThong":"TAI","dices":[6,5,4],"point":15},{"id":7210131,"resultTruyenThong":"TAI","dices":[5,5,3],"point":13},{"id":7210130,"resultTruyenThong":"XIU","dices":[1,1,4],"point":6},{"id":7210129,"resultTruyenThong":"XIU","dices":[4,1,1],"point":6},{"id":7210128,"resultTruyenThong":"TAI","dices":[4,3,5],"point":12},{"id":7210127,"resultTruyenThong":"TAI","dices":[2,5,5],"point":12},{"id":7210126,"resultTruyenThong":"TAI","dices":[5,1,6],"point":12},{"id":7210125,"resultTruyenThong":"TAI","dices":[4,5,4],"point":13},{"id":7210124,"resultTruyenThong":"XIU","dices":[1,6,2],"point":9},{"id":7210123,"resultTruyenThong":"XIU","dices":[2,1,1],"point":4},{"id":7210122,"resultTruyenThong":"XIU","dices":[1,6,3],"point":10},{"id":7210121,"resultTruyenThong":"XIU","dices":[1,2,1],"point":4},{"id":7210120,"resultTruyenThong":"TAI","dices":[5,5,5],"point":15},{"id":7210119,"resultTruyenThong":"XIU","dices":[4,1,3],"point":8},{"id":7210118,"resultTruyenThong":"TAI","dices":[4,6,4],"point":14},{"id":7210117,"resultTruyenThong":"XIU","dices":[2,1,6],"point":9},{"id":7210116,"resultTruyenThong":"TAI","dices":[5,3,6],"point":14},{"id":7210115,"resultTruyenThong":"TAI","dices":[6,4,2],"point":12},{"id":7210114,"resultTruyenThong":"TAI","dices":[6,3,4],"point":13},{"id":7210113,"resultTruyenThong":"TAI","dices":[6,2,6],"point":14},{"id":7210112,"resultTruyenThong":"TAI","dices":[5,4,6],"point":15},{"id":7210111,"resultTruyenThong":"TAI","dices":[4,6,3],"point":13},{"id":7210110,"resultTruyenThong":"TAI","dices":[3,3,5],"point":11},{"id":7210109,"resultTruyenThong":"TAI","dices":[5,5,2],"point":12},{"id":7210108,"resultTruyenThong":"XIU","dices":[3,1,4],"point":8},{"id":7210107,"resultTruyenThong":"TAI","dices":[2,4,5],"point":11},{"id":7210106,"resultTruyenThong":"TAI","dices":[6,1,4],"point":11},{"id":7210105,"resultTruyenThong":"XIU","dices":[1,3,2],"point":6},{"id":7210104,"resultTruyenThong":"XIU","dices":[4,1,2],"point":7},{"id":7210103,"resultTruyenThong":"TAI","dices":[4,4,6],"point":14},{"id":7210102,"resultTruyenThong":"TAI","dices":[5,5,3],"point":13},{"id":7210101,"resultTruyenThong":"XIU","dices":[5,3,2],"point":10},{"id":7210100,"resultTruyenThong":"TAI","dices":[2,5,5],"point":12},{"id":7210099,"resultTruyenThong":"TAI","dices":[6,5,4],"point":15},{"id":7210098,"resultTruyenThong":"TAI","dices":[6,6,6],"point":18},{"id":7210097,"resultTruyenThong":"XIU","dices":[1,1,3],"point":5},{"id":7210096,"resultTruyenThong":"XIU","dices":[1,6,1],"point":8},{"id":7210095,"resultTruyenThong":"XIU","dices":[6,2,1],"point":9},{"id":7210094,"resultTruyenThong":"TAI","dices":[4,3,5],"point":12},{"id":7210093,"resultTruyenThong":"TAI","dices":[6,4,4],"point":14},{"id":7210092,"resultTruyenThong":"XIU","dices":[2,2,4],"point":8},{"id":7210091,"resultTruyenThong":"TAI","dices":[2,4,5],"point":11},{"id":7210090,"resultTruyenThong":"XIU","dices":[1,3,2],"point":6},{"id":7210089,"resultTruyenThong":"XIU","dices":[2,5,2],"point":9},{"id":7210088,"resultTruyenThong":"XIU","dices":[2,3,4],"point":9},{"id":7210087,"resultTruyenThong":"TAI","dices":[5,6,4],"point":15},{"id":7210086,"resultTruyenThong":"TAI","dices":[2,5,6],"point":13},{"id":7210085,"resultTruyenThong":"XIU","dices":[6,2,1],"point":9},{"id":7210084,"resultTruyenThong":"TAI","dices":[4,6,2],"point":12},{"id":7210083,"resultTruyenThong":"TAI","dices":[2,5,4],"point":11},{"id":7210082,"resultTruyenThong":"TAI","dices":[3,5,4],"point":12},{"id":7210081,"resultTruyenThong":"XIU","dices":[4,3,3],"point":10},{"id":7210080,"resultTruyenThong":"TAI","dices":[2,6,4],"point":12},{"id":7210079,"resultTruyenThong":"XIU","dices":[4,2,4],"point":10},{"id":7210078,"resultTruyenThong":"TAI","dices":[6,6,5],"point":17},{"id":7210077,"resultTruyenThong":"XIU","dices":[1,6,1],"point":8},{"id":7210076,"resultTruyenThong":"TAI","dices":[3,5,4],"point":12},{"id":7210075,"resultTruyenThong":"XIU","dices":[2,4,4],"point":10},{"id":7210074,"resultTruyenThong":"XIU","dices":[3,2,5],"point":10},{"id":7210073,"resultTruyenThong":"XIU","dices":[2,6,2],"point":10},{"id":7210072,"resultTruyenThong":"TAI","dices":[5,6,4],"point":15},{"id":7210071,"resultTruyenThong":"XIU","dices":[4,1,5],"point":10},{"id":7210070,"resultTruyenThong":"TAI","dices":[6,5,4],"point":15},{"id":7210069,"resultTruyenThong":"TAI","dices":[5,2,5],"point":12},{"id":7210068,"resultTruyenThong":"TAI","dices":[3,6,3],"point":12},{"id":7210067,"resultTruyenThong":"XIU","dices":[3,1,1],"point":5},{"id":7210066,"resultTruyenThong":"XIU","dices":[3,3,1],"point":7},{"id":7210065,"resultTruyenThong":"XIU","dices":[4,2,1],"point":7},{"id":7210064,"resultTruyenThong":"TAI","dices":[4,5,5],"point":14},{"id":7210063,"resultTruyenThong":"TAI","dices":[2,6,3],"point":11},{"id":7210062,"resultTruyenThong":"TAI","dices":[3,6,4],"point":13},{"id":7210061,"resultTruyenThong":"XIU","dices":[1,4,4],"point":9},{"id":7210060,"resultTruyenThong":"XIU","dices":[2,1,6],"point":9},{"id":7210059,"resultTruyenThong":"XIU","dices":[1,6,2],"point":9},{"id":7210058,"resultTruyenThong":"TAI","dices":[6,5,3],"point":14},{"id":7210057,"resultTruyenThong":"TAI","dices":[5,3,6],"point":14},{"id":7210056,"resultTruyenThong":"TAI","dices":[3,6,5],"point":14},{"id":7210055,"resultTruyenThong":"XIU","dices":[4,4,2],"point":10},{"id":7210054,"resultTruyenThong":"TAI","dices":[5,6,1],"point":12},{"id":7210053,"resultTruyenThong":"TAI","dices":[6,5,4],"point":15},{"id":7210052,"resultTruyenThong":"TAI","dices":[4,6,5],"point":15},{"id":7210051,"resultTruyenThong":"TAI","dices":[5,2,4],"point":11},{"id":7210050,"resultTruyenThong":"TAI","dices":[4,2,6],"point":12},{"id":7210049,"resultTruyenThong":"XIU","dices":[3,2,5],"point":10},{"id":7210048,"resultTruyenThong":"XIU","dices":[1,4,4],"point":9},{"id":7210047,"resultTruyenThong":"TAI","dices":[6,4,4],"point":14},{"id":7210046,"resultTruyenThong":"XIU","dices":[1,2,5],"point":8},{"id":7210045,"resultTruyenThong":"XIU","dices":[2,2,2],"point":6},{"id":7210044,"resultTruyenThong":"TAI","dices":[2,6,3],"point":11},{"id":7210043,"resultTruyenThong":"XIU","dices":[1,1,6],"point":8},{"id":7210042,"resultTruyenThong":"TAI","dices":[1,5,6],"point":12},{"id":7210041,"resultTruyenThong":"TAI","dices":[5,5,3],"point":13},{"id":7210040,"resultTruyenThong":"TAI","dices":[4,4,4],"point":12},{"id":7210039,"resultTruyenThong":"XIU","dices":[1,1,5],"point":7},{"id":7210038,"resultTruyenThong":"XIU","dices":[6,1,1],"point":8},{"id":7210037,"resultTruyenThong":"TAI","dices":[6,5,6],"point":17},{"id":7210036,"resultTruyenThong":"TAI","dices":[6,2,6],"point":14},{"id":7210035,"resultTruyenThong":"TAI","dices":[6,4,6],"point":16},{"id":7210034,"resultTruyenThong":"XIU","dices":[1,1,4],"point":6},{"id":7210033,"resultTruyenThong":"XIU","dices":[1,1,2],"point":4},{"id":7210032,"resultTruyenThong":"XIU","dices":[1,3,5],"point":9},{"id":7210031,"resultTruyenThong":"TAI","dices":[5,5,6],"point":16},{"id":7210030,"resultTruyenThong":"XIU","dices":[4,5,1],"point":10},{"id":7210029,"resultTruyenThong":"TAI","dices":[5,3,5],"point":13},{"id":7210028,"resultTruyenThong":"TAI","dices":[4,3,4],"point":11},{"id":7210027,"resultTruyenThong":"TAI","dices":[4,2,5],"point":11},{"id":7210026,"resultTruyenThong":"TAI","dices":[3,6,4],"point":13},{"id":7210025,"resultTruyenThong":"XIU","dices":[1,5,3],"point":9},{"id":7210024,"resultTruyenThong":"XIU","dices":[5,3,2],"point":10},{"id":7210023,"resultTruyenThong":"TAI","dices":[6,4,4],"point":14},{"id":7210022,"resultTruyenThong":"XIU","dices":[5,1,1],"point":7},{"id":7210021,"resultTruyenThong":"XIU","dices":[1,3,2],"point":6},{"id":7210020,"resultTruyenThong":"XIU","dices":[4,5,1],"point":10},{"id":7210019,"resultTruyenThong":"TAI","dices":[6,1,6],"point":13},{"id":7210018,"resultTruyenThong":"TAI","dices":[3,4,6],"point":13},{"id":7210017,"resultTruyenThong":"TAI","dices":[5,2,5],"point":12},{"id":7210016,"resultTruyenThong":"XIU","dices":[1,6,1],"point":8},{"id":7210015,"resultTruyenThong":"TAI","dices":[4,5,6],"point":15},{"id":7210014,"resultTruyenThong":"XIU","dices":[2,2,6],"point":10},{"id":7210013,"resultTruyenThong":"TAI","dices":[4,6,1],"point":11},{"id":7210012,"resultTruyenThong":"TAI","dices":[4,3,6],"point":13},{"id":7210011,"resultTruyenThong":"TAI","dices":[4,4,5],"point":13},{"id":7210010,"resultTruyenThong":"TAI","dices":[3,4,6],"point":13},{"id":7210009,"resultTruyenThong":"XIU","dices":[1,3,1],"point":5},{"id":7210008,"resultTruyenThong":"XIU","dices":[2,3,4],"point":9},{"id":7210007,"resultTruyenThong":"TAI","dices":[2,6,6],"point":14},{"id":7210006,"resultTruyenThong":"TAI","dices":[1,5,5],"point":11},{"id":7210005,"resultTruyenThong":"XIU","dices":[1,4,1],"point":6},{"id":7210004,"resultTruyenThong":"TAI","dices":[6,4,2],"point":12},{"id":7210003,"resultTruyenThong":"XIU","dices":[4,5,1],"point":10},{"id":7210002,"resultTruyenThong":"XIU","dices":[6,1,2],"point":9},{"id":7210001,"resultTruyenThong":"XIU","dices":[2,5,2],"point":9},{"id":7210000,"resultTruyenThong":"XIU","dices":[4,2,2],"point":8},{"id":7209999,"resultTruyenThong":"TAI","dices":[1,5,6],"point":12},{"id":7209998,"resultTruyenThong":"XIU","dices":[2,5,2],"point":9},{"id":7209997,"resultTruyenThong":"TAI","dices":[5,5,6],"point":16},{"id":7209996,"resultTruyenThong":"TAI","dices":[1,6,6],"point":13},{"id":7209995,"resultTruyenThong":"TAI","dices":[6,5,2],"point":13},{"id":7209994,"resultTruyenThong":"TAI","dices":[2,6,5],"point":13},{"id":7209993,"resultTruyenThong":"XIU","dices":[4,3,1],"point":8},{"id":7209992,"resultTruyenThong":"XIU","dices":[4,1,4],"point":9},{"id":7209991,"resultTruyenThong":"XIU","dices":[2,2,2],"point":6},{"id":7209990,"resultTruyenThong":"TAI","dices":[5,3,5],"point":13},{"id":7209989,"resultTruyenThong":"TAI","dices":[6,6,3],"point":15},{"id":7209988,"resultTruyenThong":"TAI","dices":[4,6,1],"point":11},{"id":7209987,"resultTruyenThong":"TAI","dices":[5,4,4],"point":13},{"id":7209986,"resultTruyenThong":"XIU","dices":[2,2,1],"point":5},{"id":7209985,"resultTruyenThong":"XIU","dices":[6,2,1],"point":9},{"id":7209984,"resultTruyenThong":"XIU","dices":[2,1,1],"point":4},{"id":7209983,"resultTruyenThong":"TAI","dices":[3,4,6],"point":13},{"id":7209982,"resultTruyenThong":"XIU","dices":[1,3,2],"point":6},{"id":7209981,"resultTruyenThong":"XIU","dices":[2,3,4],"point":9},{"id":7209980,"resultTruyenThong":"XIU","dices":[4,3,1],"point":8},{"id":7209979,"resultTruyenThong":"TAI","dices":[4,5,4],"point":13},{"id":7209978,"resultTruyenThong":"XIU","dices":[1,1,5],"point":7},{"id":7209977,"resultTruyenThong":"XIU","dices":[1,1,2],"point":4},{"id":7209976,"resultTruyenThong":"XIU","dices":[2,3,1],"point":6},{"id":7209975,"resultTruyenThong":"TAI","dices":[6,5,2],"point":13},{"id":7209974,"resultTruyenThong":"TAI","dices":[3,2,6],"point":11},{"id":7209973,"resultTruyenThong":"TAI","dices":[6,4,6],"point":16},{"id":7209972,"resultTruyenThong":"TAI","dices":[6,6,5],"point":17},{"id":7209971,"resultTruyenThong":"TAI","dices":[5,3,6],"point":14},{"id":7209970,"resultTruyenThong":"TAI","dices":[6,4,6],"point":16},{"id":7209969,"resultTruyenThong":"TAI","dices":[3,3,6],"point":12},{"id":7209968,"resultTruyenThong":"XIU","dices":[2,6,1],"point":9},{"id":7209967,"resultTruyenThong":"XIU","dices":[1,3,5],"point":9},{"id":7209966,"resultTruyenThong":"TAI","dices":[4,4,3],"point":11},{"id":7209965,"resultTruyenThong":"TAI","dices":[6,5,2],"point":13},{"id":7209964,"resultTruyenThong":"XIU","dices":[2,5,2],"point":9},{"id":7209963,"resultTruyenThong":"TAI","dices":[6,5,6],"point":17},{"id":7209962,"resultTruyenThong":"XIU","dices":[4,3,1],"point":8},{"id":7209961,"resultTruyenThong":"TAI","dices":[5,2,6],"point":13},{"id":7209960,"resultTruyenThong":"TAI","dices":[4,6,4],"point":14},{"id":7209959,"resultTruyenThong":"TAI","dices":[5,4,5],"point":14},{"id":7209958,"resultTruyenThong":"XIU","dices":[4,5,1],"point":10}],"typeStat":{"TAI":335,"XIU":266}};
+    function clamp(v, lo = 0.0, hi = 1.0) { return Math.max(lo, Math.min(hi, v)); }
+    function sigmoid(x) { return 1.0 / (1.0 + Math.exp(-Math.max(-20.0, Math.min(20.0, x)))); }
+    function round4(v) { return Math.round(v * 10000) / 10000; }
 
-    const labelVN = (r) => r === 'TAI' ? 'TÀI' : 'XỈU';
-    const flip = (r) => r === 'TAI' ? 'XIU' : 'TAI';
-
-    function erf(x) {
-      const s = x >= 0 ? 1 : -1;
-      x = Math.abs(x);
-      const t = 1 / (1 + 0.3275911 * x);
-      const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
-      return s * y;
-    }
-    function twoSidedPValue(wins, n) {
-      if (n <= 0) return 1;
-      const z = Math.abs(wins - 0.5 * n) / Math.sqrt(0.25 * n);
-      return Math.max(0, Math.min(1, 1 - erf(z / Math.SQRT2)));
+    function shannonEntropyBinary(seq) {
+      if (!seq.length) return 1.0;
+      const p = seq.reduce((a, b) => a + b, 0) / seq.length;
+      if (p <= 0.0 || p >= 1.0) return 0.0;
+      return -(p * Math.log2(p) + (1.0 - p) * Math.log2(1.0 - p));
     }
 
-    function normalizeSessions(rawList) {
-      if (!Array.isArray(rawList)) return [];
-      const map = new Map();
-      for (const item of rawList) {
-        const id = Number(item.id);
-        const dices = Array.isArray(item.dices) ? item.dices.map(Number) : [];
-        const point = item.point !== undefined ? Number(item.point) : dices.reduce((a, b) => a + b, 0);
-        const res = (item.resultTruyenThong || item.result || (point >= 11 ? 'TAI' : 'XIU')).toUpperCase();
-        if (!Number.isFinite(id) || !Number.isFinite(point)) continue;
-        map.set(id, { id, dices, point, result: res === 'TAI' ? 'TAI' : 'XIU' });
+    function conditionalEntropyOrder1(seq) {
+      const n = seq.length;
+      if (n < 4) return 1.0;
+      const counts = { '00': 0, '01': 0, '10': 0, '11': 0 };
+      for (let i = 1; i < n; i++) counts[`${seq[i - 1]}${seq[i]}`]++;
+      const total = n - 1;
+      let hCond = 0.0;
+      for (const pv of [0, 1]) {
+        const c0 = counts[`${pv}0`], c1 = counts[`${pv}1`], cPrev = c0 + c1;
+        if (cPrev === 0) continue;
+        let hGiven = 0.0;
+        for (const c of [c0, c1]) if (c > 0) { const p = c / cPrev; hGiven -= p * Math.log2(p); }
+        hCond += (cPrev / total) * hGiven;
       }
-      return Array.from(map.values()).sort((a, b) => a.id - b.id);
+      return hCond;
     }
 
-const MONITOR_DEFAULTS = { activeFormula: 'd1', thresholdK: 28, alertThreshold: 3 };
-
-function createMonitor(sessions) {
-    const activeFormula = MONITOR_DEFAULTS.activeFormula;
-    const thresholdK = MONITOR_DEFAULTS.thresholdK;
-
-    function evalByFormula(formulaKey, idx, kVal = thresholdK) {
-      const s1 = sessions[idx - 1];
-      if (!s1 || sessions[idx].id !== s1.id + 1) return null;
-      if (formulaKey === 'alwaysT') {
-        return { pred: 'TAI', detail: 'Luôn chọn TÀI' };
+    function lempelZivComplexityRatio(seq) {
+      const n = seq.length;
+      if (n < 8) return 1.0;
+      const s = seq.map(x => x ? '1' : '0').join('');
+      let i = 0, k = 1, l = 1, c = 1;
+      while (true) {
+        if (i + k <= n && l + k <= n && s[i + k - 1] === s[l + k - 1]) {
+          k++; if (l + k > n) { c++; break; }
+        } else {
+          if (k > 1) {
+            i++;
+            if (i === l) { c++; l++; if (l >= n) break; i = 0; k = 1; }
+          } else {
+            c++; l++; if (l >= n) break; i = 0; k = 1;
+          }
+        }
       }
-      if (formulaKey === 'bet') {
-        return { pred: s1.result, detail: `Theo t-1 (${labelVN(s1.result)})` };
-      }
-      if (formulaKey === 'd1') {
-        const d = s1.dices;
-        const prod = (d[0] || 0) * (d[1] || 0) * (d[2] || 0);
-        return { pred: prod >= kVal ? 'TAI' : 'XIU', detail: `${d.join('×')} = ${prod} (${prod >= kVal ? '≥' : '<'}${kVal})` };
-      }
-      if (idx < 3 || sessions[idx - 1].id !== sessions[idx - 2].id + 1 || sessions[idx - 2].id !== sessions[idx - 3].id + 1) {
-        return null;
-      }
-      const s2 = sessions[idx - 2], s3 = sessions[idx - 3];
-      if (formulaKey === 'b') {
-        const S = 2 * s1.point - s2.point - s3.point;
-        return { pred: S >= 0 ? 'TAI' : 'XIU', detail: `S = 2×${s1.point}−${s2.point}−${s3.point} = ${S}` };
-      }
-      const S = 2 * s2.point - s1.point - s3.point;
-      const raw = S >= 0 ? 'TAI' : 'XIU';
-      const fl = s1.result !== s2.result;
-      return { pred: fl ? flip(raw) : raw, detail: `M5:${raw[0]}(${S}) · ${fl ? 'ĐẢO 1-1' : 'GIỮ'}` };
+      return Math.min(1.5, c / Math.max(1.0, n / Math.max(1.0, Math.log2(n))));
     }
 
-    function evalNext() {
-      const n = sessions.length;
-      if (n < 4) return null;
-      const s1 = sessions[n - 1], s2 = sessions[n - 2], s3 = sessions[n - 3];
-      if (activeFormula === 'd1') {
-        const d = s1.dices;
-        const prod = (d[0] || 0) * (d[1] || 0) * (d[2] || 0);
-        return { pred: prod >= thresholdK ? 'TAI' : 'XIU', detail: `${d.join('×')} = ${prod} (${prod >= thresholdK ? '≥' : '<'}${thresholdK})` };
-      }
-      if (activeFormula === 'b') {
-        const S = 2 * s1.point - s2.point - s3.point;
-        return { pred: S >= 0 ? 'TAI' : 'XIU', detail: `S = 2×${s1.point}−${s2.point}−${s3.point} = ${S}` };
-      }
-      const S = 2 * s2.point - s1.point - s3.point;
-      const raw = S >= 0 ? 'TAI' : 'XIU';
-      const fl = s1.result !== s2.result;
-      return { pred: fl ? flip(raw) : raw, detail: `M5:${raw[0]}(${S}) · ${fl ? 'ĐẢO 1-1' : 'GIỮ'}` };
+    function waldWolfowitzRunsZ(seq) {
+      const n = seq.length;
+      if (n < 8) return 0.0;
+      const n1 = seq.reduce((a, b) => a + b, 0), n0 = n - n1;
+      if (n0 === 0 || n1 === 0) return -3.0;
+      let runs = 1;
+      for (let i = 1; i < n; i++) if (seq[i] !== seq[i - 1]) runs++;
+      const mu = (2.0 * n0 * n1) / n + 1.0;
+      const vr = (2.0 * n0 * n1 * (2.0 * n0 * n1 - n)) / (n * n * Math.max(1, n - 1));
+      return vr <= 1e-9 ? 0.0 : (runs - mu) / Math.sqrt(vr);
     }
 
-    function calcStatsForFormula(formulaKey, subsetFilter = null) {
-      let wins = 0, total = 0, maxLose = 0, curL = 0;
-      const outcomes = [];
-      for (let i = 0; i < sessions.length; i++) {
-        if (subsetFilter && !subsetFilter(sessions[i], i)) continue;
-        const ev = evalByFormula(formulaKey, i);
-        if (!ev) continue;
-        const ok = ev.pred === sessions[i].result;
-        total++;
-        if (ok) { wins++; curL = 0; }
-        else { curL++; if (curL > maxLose) maxLose = curL; }
-        outcomes.push(ok ? 1 : 0);
-      }
-      const l50 = outcomes.slice(-50);
-      const l50w = l50.reduce((a, b) => a + b, 0);
-      return { wins, total, maxLose, l50w, l50n: l50.length };
+    function autocorrelation(seq, lag) {
+      const n = seq.length;
+      if (n <= lag + 2) return 0.0;
+      const mu = seq.reduce((a, b) => a + b, 0) / n;
+      let num = 0.0, den = 0.0;
+      for (let i = lag; i < n; i++) num += (seq[i] - mu) * (seq[i - lag] - mu);
+      for (let i = 0; i < n; i++) den += (seq[i] - mu) * (seq[i] - mu);
+      return den <= 1e-9 ? 0.0 : num / den;
     }
 
-    return { evalByFormula, evalNext, calcStatsForFormula, activeFormula, thresholdK };
-}
+    function currentRunLength(seq) {
+      if (!seq.length) return [1, 0];
+      const last = seq[seq.length - 1];
+      let len = 1;
+      for (let i = seq.length - 2; i >= 0; i--) { if (seq[i] === last) len++; else break; }
+      return [last, len];
+    }
 
-const toViLabel = (r) => (r === 'TAI' ? 'Tài' : 'Xỉu');
+    class BOCPDAndCUSUM {
+      constructor(hazardRate = 0.08, maxRun = 80) {
+        this.hazard = hazardRate;
+        this.maxRun = maxRun;
+        this.reset();
+      }
+      reset() {
+        this.runProbs = [1.0]; this.alphas = [1.0]; this.betas = [1.0];
+        this.cusumPos = 0.0; this.cusumNeg = 0.0; this.meanEst = 0.5; this.seen = 0;
+      }
+      update(x) {
+        this.seen += 1;
+        const preds = this.alphas.map((a, idx) => a / (a + this.betas[idx]));
+        const like = preds.map(p => x === 1 ? p : (1.0 - p));
+        const growth = this.runProbs.map((rp, idx) => rp * like[idx] * (1.0 - this.hazard));
+        let cpMass = 0.0;
+        for (let i = 0; i < this.runProbs.length; i++) cpMass += this.runProbs[i] * like[i] * this.hazard;
+        let newProbs = [cpMass, ...growth].slice(0, this.maxRun);
+        const z = newProbs.reduce((a, b) => a + b, 0);
+        this.runProbs = z > 0 ? newProbs.map(p => p / z) : [1.0];
+        this.alphas = [1.0, ...this.alphas.map(a => a + x)].slice(0, this.runProbs.length);
+        this.betas = [1.0, ...this.betas.map(b => b + (1 - x))].slice(0, this.runProbs.length);
 
-// Dự đoán phiên kế tiếp = evalNext() của HTML (cần >= 4 phiên).
-function predictNext(sessions) {
-  return createMonitor(sessions).evalNext();
-}
+        const delta = x - this.meanEst;
+        this.meanEst = 0.85 * this.meanEst + 0.15 * x;
+        this.cusumPos = Math.max(0.0, this.cusumPos + delta - 0.08);
+        this.cusumNeg = Math.max(0.0, this.cusumNeg - delta - 0.08);
+        const cusumFired = (this.cusumPos > 2.4) || (this.cusumNeg > 2.4);
+        if (cusumFired) { this.cusumPos = 0.0; this.cusumNeg = 0.0; }
+        let cpProb = 0.0;
+        for (let i = 0; i < Math.min(3, this.runProbs.length); i++) cpProb += this.runProbs[i];
+        return [clamp(cpProb), cusumFired || (this.seen >= 6 && cpProb > 0.42)];
+      }
+    }
+
+    const REGIME_LIST = ['STREAK', 'CHOP', 'CYCLE', 'TRANSITION', 'NOISE'];
+    const PROFILES = {
+      conservative: { hazard: 0.05, cusumThr: 2.8, eta: 1.25, decay: 0.88, maxWin: 44 },
+      balanced:     { hazard: 0.08, cusumThr: 2.4, eta: 1.65, decay: 0.82, maxWin: 36 },
+      agile:        { hazard: 0.13, cusumThr: 1.9, eta: 2.15, decay: 0.72, maxWin: 24 }
+    };
+    const EXPERT_NAMES = [
+      'markov_adaptive', 'run_hazard', 'oscillator', 'spectral_period',
+      'dice_kinematics', 'anti_trap', 'bayesian_beta_drift', 'entropy_gated_momentum',
+      'ngram_lz_match', 'volatility_revert'
+    ];
+    const EXPERT_LABELS = {
+      markov_adaptive: 'E1 · Markov (1/2/3)',
+      run_hazard: 'E2 · Run Hazard',
+      oscillator: 'E3 · Oscillator',
+      spectral_period: 'E4 · Spectral (2..6)',
+      dice_kinematics: 'E5 · Dice Kinematics',
+      anti_trap: 'E6 · Anti-Trap',
+      bayesian_beta_drift: 'E7 · Beta Drift',
+      entropy_gated_momentum: 'E8 · Entropy Mom.',
+      ngram_lz_match: 'E9 · N-Gram LZ',
+      volatility_revert: 'E10 · Vol. Revert'
+    };
+
+    class AISmart2SuperCore {
+      constructor({ entropySkipCeiling = 0.96, minConsensusSkip = 0.56, minEdgeSkip = 0.055, profile = 'balanced' } = {}) {
+        this.cfg = PROFILES[profile] || PROFILES.balanced;
+        this.entropySkipCeiling = entropySkipCeiling;
+        this.minConsensusSkip = minConsensusSkip;
+        this.minEdgeSkip = minEdgeSkip;
+        this.eta = this.cfg.eta;
+        this.decay = this.cfg.decay;
+        this.resetSession();
+      }
+      resetSession() {
+        this.events = []; this.seq = []; this.totals = [];
+        this.bocpd = new BOCPDAndCUSUM(this.cfg.hazard, 80); this.lastCpIndex = 0;
+        this.betaAlpha = 1.0; this.betaBeta = 1.0;
+        this.expertLosses = {};
+        this.regimeLosses = {};
+        for (const r of REGIME_LIST) {
+          this.regimeLosses[r] = {};
+          for (const k of EXPERT_NAMES) this.regimeLosses[r][k] = 0.0;
+        }
+        for (const k of EXPERT_NAMES) this.expertLosses[k] = 0.0;
+        this.prevExpertProbs = null;
+        this.prevRegime = 'TRANSITION';
+      }
+      _activeSeq(maxLen = this.cfg.maxWin) {
+        let start = Math.max(this.lastCpIndex, this.seq.length - maxLen);
+        if (this.seq.length - start < 8) start = Math.max(0, this.seq.length - 8);
+        return this.seq.slice(start);
+      }
+      _expertMarkovAdaptive(active) {
+        if (active.length < 4) return 0.5;
+        const preds = [], confs = [];
+        for (const order of [1, 2, 3]) {
+          if (active.length <= order + 2) continue;
+          const key = active.slice(-order).join('');
+          let c0 = 0.0, c1 = 0.0;
+          for (let i = order; i < active.length; i++) {
+            if (active.slice(i - order, i).join('') === key) {
+              const r = Math.exp(-0.08 * (active.length - 1 - i));
+              if (active[i] === 1) c1 += r; else c0 += r;
+            }
+          }
+          const tot = c0 + c1;
+          if (tot > 0.2) { preds.push((c1 + 0.5) / (tot + 1.0)); confs.push(order * Math.sqrt(tot)); }
+        }
+        if (!preds.length) return 0.5;
+        let num = 0.0, den = 0.0;
+        for (let i = 0; i < preds.length; i++) { num += preds[i] * confs[i]; den += confs[i]; }
+        return num / den;
+      }
+      _expertRunHazard(active) {
+        const [lastVal, runLen] = currentRunLength(active);
+        if (active.length < 6) return 0.5;
+        const runs = []; let cur = 1;
+        for (let i = 1; i < active.length; i++) {
+          if (active[i] === active[i - 1]) cur++; else { runs.push(cur); cur = 1; }
+        }
+        if (!runs.length) return 0.5;
+        const hazardP = (runs.filter(r => r === runLen).length + 1.0) / (runs.filter(r => r >= runLen).length + 2.0);
+        return lastVal === 1 ? (1.0 - hazardP) : hazardP;
+      }
+      _expertOscillator(active) {
+        if (active.length < 6) return 0.5;
+        const recent = active.slice(-12);
+        let flips = 0;
+        for (let i = 1; i < recent.length; i++) if (recent[i] !== recent[i - 1]) flips++;
+        const flipRate = flips / Math.max(1, recent.length - 1);
+        const [lastVal] = currentRunLength(active);
+        if (flipRate > 0.62) return (1 - lastVal) * (0.5 + 0.35 * (flipRate - 0.5)) + lastVal * (0.5 - 0.35 * (flipRate - 0.5));
+        if (recent.length >= 6 && (recent.slice(-6).join('') === '110011' || recent.slice(-6).join('') === '001100')) {
+          return (1 - lastVal) * 0.64 + lastVal * 0.36;
+        }
+        if (flipRate < 0.38) {
+          const s = 0.5 + 0.35 * (0.5 - flipRate);
+          return lastVal === 1 ? s : (1.0 - s);
+        }
+        return 0.5;
+      }
+      _expertSpectralPeriod(active) {
+        if (active.length < 12) return 0.5;
+        let bestLag = 0, bestCorr = 0.0;
+        for (let lag = 2; lag < Math.min(7, Math.floor(active.length / 2)); lag++) {
+          const c = autocorrelation(active, lag);
+          if (Math.abs(c) > Math.abs(bestCorr)) { bestCorr = c; bestLag = lag; }
+        }
+        if (bestLag === 0 || Math.abs(bestCorr) < 0.25) return 0.5;
+        const ref = active[active.length - bestLag];
+        const sig = bestCorr > 0 ? ref : (1 - ref);
+        const mag = Math.min(0.24, Math.abs(bestCorr) * 0.38);
+        return sig === 1 ? (0.5 + mag) : (0.5 - mag);
+      }
+      _expertDiceKinematics() {
+        if (this.totals.length < 6) return 0.5;
+        const rt = this.totals.slice(-10);
+        const mu = rt.reduce((a, b) => a + b, 0) / rt.length;
+        const slope = rt.length >= 4 ? (rt[rt.length - 1] - rt[rt.length - 4]) / 3.0 : 0.0;
+        const dist = mu - 10.5;
+        let score = Math.abs(dist) >= 1.65 ? -0.16 * (dist / 2.5) : 0.06 * slope;
+        if (this.events.length && this.events[this.events.length - 1].is_triple) score *= 0.2;
+        return clamp(sigmoid(score * 3.0), 0.22, 0.78);
+      }
+      _expertBetaDrift() {
+        const p = this.betaAlpha / (this.betaAlpha + this.betaBeta);
+        return clamp(0.5 + (p - 0.5) * 0.9, 0.2, 0.8);
+      }
+      _expertEntropyMomentum(active, ent) {
+        if (active.length < 4) return 0.5;
+        const r3 = active.slice(-3).reduce((a, b) => a + b, 0) / Math.min(3, active.length);
+        const r7 = active.slice(-7).reduce((a, b) => a + b, 0) / Math.min(7, active.length);
+        const mom = (r3 - 0.5) * 0.65 + (r7 - 0.5) * 0.35;
+        const gate = clamp(1.0 - Math.max(0, ent - 0.65) * 2.1, 0.15, 1.0);
+        return clamp(0.5 + mom * gate, 0.18, 0.82);
+      }
+      _expertNgramLZ(active) {
+        const n = active.length;
+        if (n < 7) return 0.5;
+        for (const L of [4, 3, 2]) {
+          if (n <= L + 1) continue;
+          const suffix = active.slice(-L).join('');
+          let c0 = 0, c1 = 0;
+          for (let i = 0; i < n - L; i++) {
+            if (active.slice(i, i + L).join('') === suffix) {
+              if (active[i + L] === 1) c1++; else c0++;
+            }
+          }
+          if (c0 + c1 >= 2) {
+            return clamp((c1 + 0.5) / (c0 + c1 + 1.0), 0.18, 0.82);
+          }
+        }
+        return 0.5;
+      }
+      _expertVolatilityRevert(active) {
+        if (active.length < 8) return 0.5;
+        const win = active.slice(-9);
+        let flips = 0;
+        for (let i = 1; i < win.length; i++) if (win[i] !== win[i - 1]) flips++;
+        const z = (flips - 0.5 * (win.length - 1)) / Math.sqrt(0.25 * (win.length - 1));
+        const last = active[active.length - 1];
+        if (Math.abs(z) < 1.35) return 0.5;
+        // Extreme flip rate -> mild reversion toward repeat; extreme streak -> mild reversion toward flip
+        const signal = z > 0 ? last : (1 - last);
+        const mag = Math.min(0.18, (Math.abs(z) - 1.0) * 0.12);
+        return signal === 1 ? (0.5 + mag) : (0.5 - mag);
+      }
+      _computeTrapScore(active, cpProb) {
+        let score = 0.0; const flags = []; const n = active.length;
+        if (n < 6) return [0.0, flags];
+        const [, runLen] = currentRunLength(active);
+        if (n >= 6 && runLen === 1) {
+          const pv = active[n - 2]; let pl = 1;
+          for (let i = n - 3; i >= 0; i--) { if (active[i] === pv) pl++; else break; }
+          if (pl >= 4) { score += 0.34; flags.push(`fake_breakout_after_streak_${pl}`); }
+        }
+        if (this.totals.length >= 6) {
+          const recent = this.totals.slice(-6);
+          if (Math.max(...recent) - Math.min(...recent) >= 10) { score += 0.20; flags.push('high_dice_sum_spread'); }
+          if (this.events[this.events.length - 1].is_triple) { score += 0.30; flags.push('triple_shock'); }
+        }
+        if (cpProb > 0.35) { score += 0.28 * cpProb; flags.push('bocpd_regime_shock'); }
+        if (runLen >= 6) { score += 0.24; flags.push(`overextended_streak_${runLen}`); }
+        return [clamp(score), flags];
+      }
+      _expertAntiTrap(baseProb, trapScore) {
+        if (trapScore < 0.35) return 0.5;
+        return clamp(0.5 - (baseProb - 0.5) * (0.4 + 0.8 * trapScore), 0.15, 0.85);
+      }
+      _updateHedgeLosses(y) {
+        if (!this.prevExpertProbs) return;
+        const rMap = this.regimeLosses[this.prevRegime] || this.regimeLosses.TRANSITION;
+        for (const k of EXPERT_NAMES) {
+          const p = clamp(this.prevExpertProbs[k], 0.05, 0.95);
+          const brier = Math.pow(p - y, 2);
+          const logL = -(y * Math.log(p) + (1 - y) * Math.log(1 - p)) / 2.5;
+          const loss = 0.7 * brier + 0.3 * logL;
+          this.expertLosses[k] = this.decay * this.expertLosses[k] + loss;
+          rMap[k] = this.decay * rMap[k] + loss;
+        }
+      }
+      _computeHedgeWeights(regime) {
+        const rMap = this.regimeLosses[regime] || this.expertLosses;
+        const blended = {};
+        for (const k of EXPERT_NAMES) {
+          blended[k] = 0.65 * rMap[k] + 0.35 * this.expertLosses[k];
+        }
+        const minL = Math.min(...EXPERT_NAMES.map(k => blended[k]));
+        const raw = {}; let z = 0.0;
+        for (const k of EXPERT_NAMES) { raw[k] = Math.exp(-this.eta * (blended[k] - minL)); z += raw[k]; }
+        const out = {}, floor = 0.05 / EXPERT_NAMES.length;
+        for (const k of EXPERT_NAMES) out[k] = 0.95 * (raw[k] / z) + floor;
+        return out;
+      }
+      _classifyRegime(active, entropy, lzc, cpProb) {
+        if (cpProb > 0.42) return 'TRANSITION';
+        if (entropy > this.entropySkipCeiling && lzc > 0.92) return 'NOISE';
+        const rz = waldWolfowitzRunsZ(active);
+        if (rz <= -1.35) return 'STREAK';
+        if (rz >= 1.35) return 'CHOP';
+        for (const lag of [2, 3, 4]) if (Math.abs(autocorrelation(active, lag)) >= 0.30) return 'CYCLE';
+        return lzc > 0.95 ? 'NOISE' : 'TRANSITION';
+      }
+      pushRound(event) {
+        const o = String(event.outcome || '').trim().toUpperCase();
+        if (o !== 'T' && o !== 'X') throw new Error("outcome phải là 'T' hoặc 'X'");
+        const y = o === 'T' ? 1 : 0;
+
+        this._updateHedgeLosses(y);
+        this.events.push({ outcome: o, total: event.total ?? null, is_triple: Boolean(event.is_triple), id: event.id ?? null, dices: event.dices ?? null });
+        this.seq.push(y);
+        if (event.total !== null && event.total !== undefined) this.totals.push(Number(event.total));
+        this.betaAlpha = 0.90 * this.betaAlpha + y;
+        this.betaBeta = 0.90 * this.betaBeta + (1 - y);
+
+        const [cpProb, shifted] = this.bocpd.update(y);
+        const reasons = [];
+        if (shifted) {
+          this.lastCpIndex = Math.max(0, this.seq.length - 6);
+          for (const k of EXPERT_NAMES) this.expertLosses[k] *= 0.25;
+          this.betaAlpha = 1.0 + y; this.betaBeta = 1.0 + (1 - y);
+          reasons.push('REGIME_SHIFT_RESET');
+        }
+
+        const active = this._activeSeq();
+        const ent = shannonEntropyBinary(active);
+        const condEnt = conditionalEntropyOrder1(active);
+        const lzc = lempelZivComplexityRatio(active);
+        const regime = this._classifyRegime(active, ent, lzc, cpProb);
+        const [trapScore, trapFlags] = this._computeTrapScore(active, cpProb);
+        reasons.push(...trapFlags);
+
+        const p1 = this._expertMarkovAdaptive(active);
+        const p2 = this._expertRunHazard(active);
+        const p3 = this._expertOscillator(active);
+        const p4 = this._expertSpectralPeriod(active);
+        const p5 = this._expertDiceKinematics();
+        const p7 = this._expertBetaDrift();
+        const p8 = this._expertEntropyMomentum(active, ent);
+        const p9 = this._expertNgramLZ(active);
+        const p10 = this._expertVolatilityRevert(active);
+        const prelim = (p1 + p2 + p3 + p4 + p5 + p7 + p8 + p9 + p10) / 9.0;
+        const p6 = this._expertAntiTrap(prelim, trapScore);
+
+        const expertProbs = {
+          markov_adaptive: round4(p1), run_hazard: round4(p2), oscillator: round4(p3),
+          spectral_period: round4(p4), dice_kinematics: round4(p5), anti_trap: round4(p6),
+          bayesian_beta_drift: round4(p7), entropy_gated_momentum: round4(p8),
+          ngram_lz_match: round4(p9), volatility_revert: round4(p10)
+        };
+        this.prevExpertProbs = expertProbs;
+        this.prevRegime = regime;
+
+        const weights = this._computeHedgeWeights(regime);
+        let pTai = 0.0;
+        for (const k of EXPERT_NAMES) pTai += expertProbs[k] * weights[k];
+        pTai = clamp(pTai, 0.01, 0.99);
+
+        const votes = [];
+        for (const k of EXPERT_NAMES) {
+          if (k === 'anti_trap' && trapScore < 0.35) continue;
+          const p = expertProbs[k];
+          votes.push(p > 0.52 ? 1 : (p < 0.48 ? -1 : 0));
+        }
+        const nz = votes.filter(v => v !== 0);
+        const consensus = nz.length ? nz.filter(v => v === (nz.reduce((a, b) => a + b, 0) >= 0 ? 1 : -1)).length / nz.length : 0.0;
+
+        const edge = Math.abs(pTai - 0.5);
+        const confidence = clamp((edge * 2.4 + clamp((1.0 - condEnt) * 1.4, 0.0, 0.45) * 0.4) * consensus * (1.0 - 0.45 * trapScore));
+
+        // No-Skip Mode: always output T or X, preserve warning flags
+        let lowConfidence = false;
+        if (this.seq.length < 6) { reasons.push('WARMUP_SESSION'); lowConfidence = true; }
+        if (regime === 'NOISE' && edge < 0.09) { reasons.push('HIGH_ENTROPY_NOISE_WARN'); lowConfidence = true; }
+        if (cpProb > 0.55 && trapScore > 0.45) { reasons.push('TRAP_SHOCK_WARN'); lowConfidence = true; }
+        if (consensus < this.minConsensusSkip) { reasons.push('EXPERT_CONFLICT_WARN'); lowConfidence = true; }
+        if (edge < this.minEdgeSkip) { reasons.push('LOW_EDGE_WARN'); lowConfidence = true; }
+
+        let action;
+        if (Math.abs(pTai - 0.5) > 1e-6) action = pTai > 0.5 ? 'T' : 'X';
+        else {
+          const bestKey = [...EXPERT_NAMES].sort((a, b) => weights[b] - weights[a])[0];
+          const bp = expertProbs[bestKey];
+          action = Math.abs(bp - 0.5) > 1e-6 ? (bp > 0.5 ? 'T' : 'X') : ((active.reduce((a, b) => a + b, 0) / active.length) >= 0.5 ? 'T' : 'X');
+        }
+
+        const rw = {};
+        for (const k of EXPERT_NAMES) rw[k] = round4(weights[k]);
+        return {
+          step: this.seq.length, event: this.events[this.events.length - 1], action,
+          low_confidence: lowConfidence, p_tai: round4(pTai), p_xiu: round4(1.0 - pTai),
+          confidence: round4(confidence), consensus: round4(consensus), regime,
+          entropy_bits: round4(ent), cond_entropy_bits: round4(condEnt), lzc_ratio: round4(lzc),
+          changepoint_prob: round4(cpProb), trap_score: round4(trapScore), active_window: active.length,
+          runs_z: round4(waldWolfowitzRunsZ(active)), ac1: round4(autocorrelation(active, 1)),
+          cur_run: currentRunLength(active), expert_probs: expertProbs, expert_weights: rw, reasons
+        };
+      }
+    }
+
+    // Multi-Scale Auto-Meta Brain (v4): runs 3 complete Siêu Lõi engines in parallel
+    // + Online Temperature Calibration on ensemble logit
+    class AISmart2MetaBrain {
+      constructor() {
+        this.keys = ['conservative', 'balanced', 'agile'];
+        this.engines = this.keys.map(p => new AISmart2SuperCore({ profile: p }));
+        this.metaLosses = [0.0, 0.0, 0.0];
+        this.prevProbs = null;
+        this.temp = 1.0; // Online calibration temperature
+        this.prevLogit = null;
+      }
+      _logit(p) {
+        const c = clamp(p, 0.02, 0.98);
+        return Math.log(c / (1.0 - c));
+      }
+      pushRound(event) {
+        const o = String(event.outcome || '').trim().toUpperCase();
+        const y = o === 'T' ? 1 : 0;
+
+        // 1. Update meta-engine losses & online calibration temperature from previous round
+        if (this.prevProbs) {
+          for (let i = 0; i < this.keys.length; i++) {
+            const err = this.prevProbs[i] - y;
+            this.metaLosses[i] = 0.85 * this.metaLosses[i] + err * err;
+          }
+        }
+        if (this.prevLogit !== null) {
+          const pCal = sigmoid(this.prevLogit / this.temp);
+          const gradT = (pCal - y) * pCal * (1.0 - pCal) * (-this.prevLogit / (this.temp * this.temp));
+          this.temp = clamp(this.temp - 0.15 * gradT, 0.65, 2.20);
+        }
+
+        // 2. Step all 3 engines
+        const outs = this.engines.map(eng => eng.pushRound(event));
+        this.prevProbs = outs.map(d => d.p_tai);
+
+        // 3. Hedge weights over the 3 timescales
+        const minL = Math.min(...this.metaLosses);
+        const rawW = this.metaLosses.map(l => Math.exp(-3.0 * (l - minL)));
+        const sumW = rawW.reduce((a, b) => a + b, 0) || 1;
+        const mW = rawW.map(w => w / sumW);
+
+        // Dominant sub-engine drives diagnostics/experts readout
+        let bestIdx = 0;
+        for (let i = 1; i < mW.length; i++) if (mW[i] > mW[bestIdx]) bestIdx = i;
+        const base = { ...outs[bestIdx] };
+
+        // Blend P(Tài) across all 3 engines + apply online temperature calibration
+        let pRaw = 0.0;
+        for (let i = 0; i < outs.length; i++) pRaw += mW[i] * outs[i].p_tai;
+        const logitRaw = this._logit(pRaw);
+        this.prevLogit = logitRaw;
+        const pCal = clamp(sigmoid(logitRaw / this.temp), 0.02, 0.98);
+
+        const edge = Math.abs(pCal - 0.5);
+        const action = Math.abs(pCal - 0.5) > 1e-6 ? (pCal > 0.5 ? 'T' : 'X') : base.action;
+        const lowConf = base.low_confidence || edge < 0.04;
+
+        return {
+          ...base,
+          action,
+          low_confidence: lowConf,
+          p_tai: round4(pCal),
+          p_xiu: round4(1.0 - pCal),
+          meta_profile: this.keys[bestIdx],
+          meta_weights: { conservative: round4(mW[0]), balanced: round4(mW[1]), agile: round4(mW[2]) },
+          calib_temp: round4(this.temp)
+        };
+      }
+    }
 
 // =========================================================================
-// ĐỌC LỊCH SỬ — giống fetchLiveData của HTML: gọi link gốc (5 giây), cần >= 4 phiên sau normalize.
+// Trạng thái engine — giống HTML: rawEvents (= store.sessions, theo thứ tự thêm vào) được đẩy lần lượt
+// vào engine bằng pushRound. HTML dựng lại toàn bộ mỗi lần; server đẩy tăng dần phần mới
+// (kết quả y hệt vì pushRound tuần tự) và dựng lại từ store.sessions khi khởi động.
+// =========================================================================
+let metaEngine = null;
+let engineLast = null;
+let engineKpi = null;
+let seenIds = new Set();
+let pendingEvents = [];
+
+function resetEngineKpi() {
+  engineKpi = {
+    wins: 0,
+    bets: 0,
+    brierSum: 0,
+    regPerf: Object.fromEntries(REGIME_LIST.map(r => [r, { w: 0, n: 0 }]))
+  };
+}
+
+// Cùng phép tính với vòng lặp trong renderAll của HTML (decisions[i-1] dự đoán cho decisions[i]).
+function feedEngine(ev) {
+  const decision = metaEngine.pushRound(ev);
+
+  if (engineLast) {
+    const y = ev.outcome === 'T' ? 1 : 0;
+    engineKpi.brierSum += Math.pow(engineLast.p_tai - y, 2);
+    engineKpi.bets++;
+    const hit = engineLast.action === ev.outcome;
+    if (hit) engineKpi.wins++;
+    const perf = engineKpi.regPerf[engineLast.regime];
+    if (perf) {
+      perf.n++;
+      if (hit) perf.w++;
+    }
+  }
+
+  engineLast = decision;
+}
+
+function ensureEngine() {
+  if (metaEngine) return;
+
+  metaEngine = new AISmart2MetaBrain();
+  engineLast = null;
+  resetEngineKpi();
+  pendingEvents = [];
+  seenIds = new Set(
+    store.sessions.filter(e => e.id !== null && e.id !== undefined).map(e => Number(e.id))
+  );
+  for (const ev of store.sessions) feedEngine(ev);
+}
+
+function resetEngine() {
+  metaEngine = null;
+  engineLast = null;
+  engineKpi = null;
+  seenIds = new Set();
+  pendingEvents = [];
+}
+
+// ingestApiList của HTML (rawEvents -> store.sessions, saveSession -> dirty), thêm bước xếp hàng cho engine.
+    function ingestApiList(list) {
+      if (!Array.isArray(list)) return 0;
+      ensureEngine();
+      let added = 0;
+      for (const item of [...list].sort((a, b) => Number(a.id) - Number(b.id))) {
+        const id = Number(item.id);
+        if (!Number.isFinite(id) || seenIds.has(id)) continue;
+        const dices = Array.isArray(item.dices) ? item.dices.map(Number) : [];
+        const total = item.point !== undefined ? Number(item.point) : (dices.length === 3 ? dices[0] + dices[1] + dices[2] : null);
+        const isTriple = dices.length === 3 && dices[0] === dices[1] && dices[1] === dices[2];
+        const res = String(item.resultTruyenThong || item.result || (total !== null && total >= 11 ? 'TAI' : 'XIU')).toUpperCase();
+        store.sessions.push({ id, outcome: (res === 'TAI' || res === 'T') ? 'T' : 'X', total, is_triple: isTriple, dices: dices.length === 3 ? dices : null });
+        pendingEvents.push(store.sessions[store.sessions.length - 1]); seenIds.add(id); added++;
+      }
+      if (added > 0) dirty = true;
+      return added;
+    }
+
+const toViLabel = (o) => (o === 'T' ? 'Tài' : 'Xỉu');
+
+// =========================================================================
+// ĐỌC LỊCH SỬ — giống fetchLiveData của HTML: gọi link gốc (5 giây), đọc json.list như ingestApiList của HTML.
 // Nếu link gốc lỗi mới thử các relay.
 // =========================================================================
 async function fetchOnce(url) {
@@ -165,8 +635,8 @@ async function fetchOnce(url) {
     clearTimeout(timer);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const json = await res.json();
-    const incoming = normalizeSessions(json.list || json);
-    if (incoming.length === 0) throw new Error('Empty');
+    const incoming = json.list || json;
+    if (!Array.isArray(incoming) || incoming.length === 0) throw new Error('Empty');
     return incoming;
   } catch (err) {
     clearTimeout(timer);
@@ -235,9 +705,7 @@ function freshHyp() {
   return {
     history: [],
     pending: null,
-    lastAnalysis: null,
-    loseRun: 0,
-    skipNext: false
+    lastAnalysis: null
   };
 }
 
@@ -253,9 +721,7 @@ function normalizeHyp(value) {
       : null,
     lastAnalysis: value.lastAnalysis && typeof value.lastAnalysis === 'object'
       ? value.lastAnalysis
-      : null,
-    loseRun: Number.isSafeInteger(Number(value.loseRun)) ? Math.max(0, Number(value.loseRun)) : 0,
-    skipNext: Boolean(value.skipNext)
+      : null
   };
 }
 
@@ -469,33 +935,18 @@ function toPick(value) {
 }
 
 // Lưu danh sách phiên đã chuẩn hóa (làm nguồn dự phòng khi API lỗi).
-// Gộp phiên mới vào danh sách đã có (giống fetchLiveAPI của HTML: Map theo id, sort tăng dần).
-// Lần đầu dùng INITIAL_DATA làm dữ liệu nền như boot() của HTML.
-function seedSessions() {
-  if (!Array.isArray(store.sessions) || store.sessions.length === 0) {
-    store.sessions = normalizeSessions(INITIAL_DATA.list);
+// Thêm ván mới từ API vào danh sách (ingestApiList của HTML: bỏ qua id đã thấy, giữ thứ tự thêm vào).
+function rememberSessions(list) {
+  ensureEngine();
+  ingestApiList(list);
+  if (store.sessions.length > MAX_SESSIONS) {
+    store.sessions = store.sessions.slice(-MAX_SESSIONS);
     dirty = true;
   }
-}
-
-function rememberSessions(incoming) {
-  seedSessions();
-
-  const map = new Map();
-  for (const item of store.sessions) map.set(item.id, item);
-  const prevLatest = store.sessions.length ? store.sessions[store.sessions.length - 1].id : 0;
-  const prevCount = store.sessions.length;
-  for (const item of incoming) map.set(item.id, item);
-
-  let merged = Array.from(map.values()).sort((a, b) => a.id - b.id);
-  if (merged.length > MAX_SESSIONS) merged = merged.slice(-MAX_SESSIONS);
-
-  if (merged.length !== prevCount || merged[merged.length - 1].id !== prevLatest) dirty = true;
-  store.sessions = merged;
   return store.sessions;
 }
 
-// Đường dự phòng: gộp kết quả đã chốt của API gốc vào danh sách phiên (định dạng HTML).
+// Đường dự phòng: gộp kết quả đã chốt của API gốc vào danh sách ván.
 function mergeOutcomeIntoSessions(session) {
   const outcome = parseOutcome(session);
   if (!outcome) return;
@@ -597,50 +1048,46 @@ function settleObservation(sessionId, settled) {
 }
 
 // =========================================================================
-// Chốt phiên chờ (ghi lịch sử đối soát) rồi dự đoán phiên kế tiếp bằng evalNext() của HTML.
-// Quy tắc duy nhất: gãy thông 4 tay -> tay thứ 5 bỏ qua phiên -> tay thứ 6 dự đoán bình thường.
+// Chốt phiên chờ (ghi lịch sử đối soát) rồi lấy dự đoán của engine cho ván kế tiếp:
+// quyết định cuối cùng của AISmart2MetaBrain (action T/X) — No-Skip, ván nào cũng có dự đoán.
 // =========================================================================
 function processNewSessions(sessionsIn) {
-  if (!sessionsIn || sessionsIn.length < 4) return null;
+  ensureEngine();
+
+  // Đẩy các ván mới vào engine theo đúng thứ tự thêm vào (như recomputeEngine của HTML).
+  for (const ev of pendingEvents) feedEngine(ev);
+  pendingEvents = [];
+
+  if (!sessionsIn || sessionsIn.length === 0 || !engineLast) return null;
 
   const hyp = store.hyp;
-  const latest = sessionsIn[sessionsIn.length - 1];
+  const lastEvent = sessionsIn[sessionsIn.length - 1];
+  const latestId = Number(lastEvent.id);
   const pending = hyp.pending;
 
-  if (pending && latest.id >= pending.targetId) {
-    const settled = sessionsIn.find(s => s.id === pending.targetId);
+  if (pending && latestId >= pending.targetId) {
+    const settled = sessionsIn.find(e => Number(e.id) === pending.targetId);
 
     if (settled) {
-      const actualLabel = toViLabel(settled.result);
+      const actualLabel = toViLabel(settled.outcome);
       const hist = hyp.history;
 
       if (!pending.skipped && !hist.some(h => h.phien === pending.targetId)) {
-        const win = actualLabel === pending.prediction;
         hist.unshift({
           phien: pending.targetId,
           prediction: pending.prediction,
           confidence: pending.confidence,
           bridge: pending.bridge,
           actual: actualLabel,
-          win
+          win: actualLabel === pending.prediction
         });
         if (hist.length > 200) hist.length = 200;
-
-        if (win) {
-          hyp.loseRun = 0;
-        } else {
-          hyp.loseRun += 1;
-          if (hyp.loseRun >= SKIP_AFTER_LOSSES) {
-            hyp.skipNext = true;
-            hyp.loseRun = 0;
-          }
-        }
       }
 
       settleObservation(pending.targetId, {
         result: actualLabel,
-        dice: settled.dices,
-        sum: settled.point
+        dice: settled.dices || [],
+        sum: settled.total
       });
     }
 
@@ -648,51 +1095,55 @@ function processNewSessions(sessionsIn) {
     dirty = true;
   }
 
-  const next = predictNext(sessionsIn);
-  const nextId = latest.id + 1;
+  const d = engineLast;
+  const nextId = latestId + 1;
 
   if (!hyp.pending || hyp.pending.targetId !== nextId) {
-    if (hyp.skipNext) {
-      // Tay thứ 5 sau khi gãy thông 4 tay: bỏ qua phiên, tay sau dự đoán bình thường.
-      hyp.skipNext = false;
-      hyp.pending = {
-        targetId: nextId,
-        prediction: null,
-        confidence: null,
-        skipped: true,
-        bridge: `BỎ QUA · GÃY ${SKIP_AFTER_LOSSES} TAY`
-      };
-      hyp.lastAnalysis = {
-        targetId: nextId,
-        skipped: true,
-        prediction: null,
-        confidence: null,
-        signal: toViLabel(next.pred),
-        detail: next.detail,
-        reason: `Gãy thông ${SKIP_AFTER_LOSSES} tay → bỏ qua phiên này (tín hiệu gốc ${toViLabel(next.pred)}: ${next.detail}). Phiên sau dự đoán bình thường.`
-      };
-    } else {
-      hyp.pending = {
-        targetId: nextId,
-        prediction: toViLabel(next.pred),
-        confidence: null,
-        bridge: `D1 · ${next.detail}`
-      };
-      hyp.lastAnalysis = {
-        targetId: nextId,
-        skipped: false,
-        prediction: toViLabel(next.pred),
-        confidence: null,
-        detail: next.detail,
-        reason: `D1: ${next.detail} → ${toViLabel(next.pred)}`
-      };
-    }
+    const label = toViLabel(d.action);
+    const sidePct = Number(((d.action === 'T' ? d.p_tai : d.p_xiu) * 100).toFixed(1));
+    const flag = d.low_confidence ? ' *' : '';
+
+    hyp.pending = {
+      targetId: nextId,
+      prediction: label,
+      confidence: sidePct,
+      bridge: `SIÊU LÕI v4 · ${d.regime} · ${d.meta_profile}${flag}`
+    };
+    hyp.lastAnalysis = {
+      targetId: nextId,
+      skipped: false,
+      prediction: label,
+      confidence: sidePct,
+      lowConfidence: d.low_confidence,
+      reasons: d.reasons,
+      step: d.step,
+      regime: d.regime,
+      metaProfile: d.meta_profile,
+      metaWeights: d.meta_weights,
+      calibTemp: d.calib_temp,
+      pTai: d.p_tai,
+      pXiu: d.p_xiu,
+      engineConfidence: d.confidence,
+      consensus: d.consensus,
+      entropyBits: d.entropy_bits,
+      condEntropyBits: d.cond_entropy_bits,
+      lzcRatio: d.lzc_ratio,
+      changepointProb: d.changepoint_prob,
+      trapScore: d.trap_score,
+      activeWindow: d.active_window,
+      runsZ: d.runs_z,
+      ac1: d.ac1,
+      curRun: d.cur_run,
+      expertProbs: d.expert_probs,
+      expertWeights: d.expert_weights,
+      reason: `Siêu Lõi v4 · ${d.regime} · Meta ${d.meta_profile} → ${label} (P(Tài) ${(d.p_tai * 100).toFixed(1)}%)${flag}`
+    };
 
     addObservation(hyp.pending, { reason: hyp.lastAnalysis.reason });
   }
 
   dirty = true;
-  return next;
+  return d;
 }
 
 async function fetchSource() {
@@ -862,7 +1313,8 @@ async function migrateAlgorithm() {
 
   store.observations = [];
   store.predictions = [];
-  store.sessions = normalizeSessions(INITIAL_DATA.list);
+  store.sessions = [];
+  resetEngine();
   store.hyp = freshHyp();
   store.lastSourceSession = null;
   store.algorithmVersion = ALGORITHM_VERSION;
@@ -870,48 +1322,30 @@ async function migrateAlgorithm() {
   await persistStore();
 
   console.log(
-    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: Live Monitor & Risk Alert v2 (TXMD5). Đã xóa sạch dữ liệu cũ.`
+    `Đã chuyển sang thuật toán v${ALGORITHM_VERSION}: AI SMART 2.0 Siêu Lõi v4 (Multi-Scale Auto + Calibration). Đã xóa sạch dữ liệu cũ.`
   );
 }
 
-// KPI như renderAll của HTML (công thức D1, K = 28): tỉ lệ thắng, 50 tay gần nhất, gãy hiện tại / tối đa,
-// p-value, và Risk Alert (ngưỡng cảnh báo mặc định 3 tay).
-function monitorSummary() {
-  if (!Array.isArray(store.sessions) || store.sessions.length < 4) return null;
+// KPI như renderAll của HTML: độ chính xác đoán 100% ván, Brier, hiệu quả theo regime, trạng thái engine.
+function engineSummary() {
+  if (!metaEngine || !engineKpi || !engineLast) return null;
 
-  const sessions = store.sessions;
-  const monitor = createMonitor(sessions);
-  const { wins, total, maxLose, l50w, l50n } = monitor.calcStatsForFormula(monitor.activeFormula);
-
-  const outcomes = [];
-  for (let i = 0; i < sessions.length; i++) {
-    const ev = monitor.evalByFormula(monitor.activeFormula, i);
-    if (ev) outcomes.push(ev.pred === sessions[i].result ? 1 : 0);
-  }
-
-  let tailLose = 0;
-  for (let i = outcomes.length - 1; i >= 0; i--) {
-    if (outcomes[i] === 0) tailLose++;
-    else break;
-  }
-
-  const alertThreshold = MONITOR_DEFAULTS.alertThreshold;
-  let canhBao = null;
-  if (tailLose >= alertThreshold) canhBao = `GÃY ${tailLose} TAY`;
-  else if (tailLose === alertThreshold - 1 && tailLose > 0) canhBao = 'CHÚ Ý';
-
-  const pv = twoSidedPValue(wins, total);
+  const { wins, bets, brierSum, regPerf } = engineKpi;
+  const pct = (w, n) => (n ? `${((w / n) * 100).toFixed(1)}%` : null);
 
   return {
-    cong_thuc: `D1: d₁×d₂×d₃ ≥ ${monitor.thresholdK}`,
-    ty_le_tat_ca: total ? `${((wins / total) * 100).toFixed(1)}%` : null,
+    so_van_trong_phien: store.sessions.length,
+    do_chinh_xac: pct(wins, bets),
     thang: wins,
-    tong: total,
-    gan_50_tay: l50n ? `${((l50w / l50n) * 100).toFixed(1)}%` : null,
-    gay_hien_tai: tailLose,
-    gay_max: maxLose,
-    canh_bao_rui_ro: canhBao,
-    p_value: pv < 0.0001 ? '<0.0001' : Number(pv.toFixed(4))
+    so_van_da_doan: bets,
+    brier_trung_binh: bets ? Number((brierSum / bets).toFixed(4)) : null,
+    regime_hien_tai: engineLast.regime,
+    meta_profile: engineLast.meta_profile,
+    meta_weights: engineLast.meta_weights,
+    nhiet_do_hieu_chuan: engineLast.calib_temp,
+    hieu_qua_theo_regime: Object.fromEntries(
+      Object.entries(regPerf).map(([name, st]) => [name, { dung: st.w, tong: st.n, ty_le: pct(st.w, st.n) }])
+    )
   };
 }
 
@@ -973,14 +1407,13 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 200, {
       success: true,
-      thuat_toan: 'TXMD5 · Live Monitor & Risk Alert v2 — D1: d₁×d₂×d₃ ≥ 28',
+      thuat_toan: 'AI SMART 2.0 · Siêu Lõi v4 — Multi-Scale Auto-Meta + Online Temperature Calibration (No-Skip)',
       tong: hist.length,
       dung: wins,
       sai: losses,
       ty_le: hist.length ? `${((wins / hist.length) * 100).toFixed(1)}%` : '0.0%',
       chuoi_thua_hien_tai: getLossStreak(),
-      live_monitor: monitorSummary(),
-      quy_tac: `Gãy thông ${SKIP_AFTER_LOSSES} tay → tay thứ ${SKIP_AFTER_LOSSES + 1} bỏ qua phiên, tay thứ ${SKIP_AFTER_LOSSES + 2} dự đoán bình thường`,
+      sieu_loi_v4: engineSummary(),
       so_phien_luu: store.sessions.length,
       nguon_du_lieu: store.lastSourceField || null,
       nguon_giong_html: store.lastSourceField === 'history.list',
@@ -1052,7 +1485,6 @@ const server = http.createServer(async (req, res) => {
 async function main() {
   await initStorage();
   await migrateAlgorithm();
-  seedSessions();
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Denius MD5 API listening on 0.0.0.0:${PORT}`);
@@ -1061,7 +1493,7 @@ async function main() {
   await syncOnce();
 
   console.log(
-    `Source polling interval: ${POLL_INTERVAL_MS}ms; Live Monitor v2; nguồn: history.list (dự phòng data.nextSession)`
+    `Source polling interval: ${POLL_INTERVAL_MS}ms; Siêu Lõi v4; nguồn: history.list (dự phòng data.nextSession)`
   );
 
   setInterval(syncOnce, POLL_INTERVAL_MS).unref();
